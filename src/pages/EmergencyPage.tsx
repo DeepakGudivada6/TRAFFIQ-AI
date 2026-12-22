@@ -21,6 +21,7 @@ import {
   type EmergencyRequestStatus,
 } from '../simulation/trafficEngine';
 import { useTrafficSimulation } from '../context/TrafficSimulationContext';
+import { soundEngine } from '../utils/soundEngine';
 import type {
   EmergencyCategory,
   EmergencyCorridor,
@@ -211,12 +212,14 @@ export function EmergencyPage({
     });
 
     if (!spawned) {
+      soundEngine.play('error');
       setDispatchNotice(
         `Entry approach ${selectedRoute.originRoadId} is temporarily full — wait a moment or reset traffic and try again.`,
       );
       return;
     }
 
+    soundEngine.unlock();
     sim.resume();
     setIncidentTitle('');
 
@@ -496,6 +499,7 @@ export function EmergencyPage({
           <div className="space-y-2 border-t border-slate-200 pt-3">
             <button
               type="button"
+              data-sound="none"
               onClick={() => void handleActivateEmergency()}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
             >

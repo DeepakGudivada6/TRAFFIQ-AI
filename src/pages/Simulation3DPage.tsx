@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Footprints,
   Moon,
   Pause,
@@ -12,6 +13,8 @@ import {
   ShieldCheck,
   Siren,
   Sun,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   TrafficNetworkSceneController,
@@ -36,9 +39,11 @@ import {
 import type { LaneIndex } from '../simulation/network';
 import { INTRO_FALLBACK_IMAGE } from '../data/mediaAssets';
 import { useTrafficSimulation } from '../context/TrafficSimulationContext';
+import { useSound } from '../context/SoundContext';
 import type { CvToSimPayload } from '../types/cv';
 import type { EmergencyCategory } from '../types/traffic';
 import { detectWebGLSupport, signalColorClass } from '../utils/formatters';
+import { soundEngine } from '../utils/soundEngine';
 
 interface Simulation3DPageProps {
   defaultSpeedMultiplier?: number;
@@ -120,6 +125,14 @@ export function Simulation3DPage({
   const maxGreen = sim.maxGreen;
   const selectedInt = sim.selectedIntersection;
   const setSelectedInt = sim.setSelectedIntersection;
+  const {
+    enabled: soundEnabled,
+    toggleEnabled: toggleSound,
+    volume: soundVolume,
+    setVolume: setSoundVolume,
+    sirensEnabled,
+    setSirensEnabled,
+  } = useSound();
 
   const [vehicleRows, setVehicleRows] = useState<VehicleRow[]>(() =>
     sim.vehicles.slice(0, 28).map((v) => ({
@@ -277,6 +290,7 @@ export function Simulation3DPage({
       category: emergencyCategory,
     });
     if (unit) {
+      soundEngine.unlock();
       onNotify(
         `Simulated ${emergencyCategory} ${unit.id} dispatched (${label}). ${
           signalMode === 'adaptive'
@@ -286,6 +300,7 @@ export function Simulation3DPage({
         'success',
       );
     } else {
+      soundEngine.play('error');
       onNotify(`Emergency dispatch delayed on ${label}: approach entry full.`, 'info');
     }
   };
@@ -335,6 +350,11 @@ export function Simulation3DPage({
   const handlePreset = (next: NetworkCameraPreset) => {
     setPreset(next);
     controllerRef.current?.setCameraPreset(next);
+  };
+
+  const handleResetCamera = () => {
+    setPreset('corridor');
+    controllerRef.current?.resetCamera();
   };
 
   const handleSpeed = (val: number) => {
@@ -675,6 +695,9 @@ export function Simulation3DPage({
                     ['link', 'Link'],
                     ['crosswalk', 'Crosswalk'],
                     ['topdown', 'Top'],
+                    ['cinematic', 'Aerial'],
+                    ['driver', 'Driver'],
+                    ['follow', 'Follow'],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -690,9 +713,76 @@ export function Simulation3DPage({
                     {label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={handleResetCamera}
+                  title="Reset camera to full corridor view"
+                  aria-label="Reset camera view"
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-slate-500 transition-colors hover:bg-white hover:text-teal-700 cursor-pointer whitespace-nowrap"
+                >
+                  <Crosshair className="h-3 w-3" aria-hidden="true" />
+                  <span className="hidden sm:inline">Reset</span>
+                </button>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1"
+                  aria-label="Simulation sound controls"
+                >
+                  <button
+                    type="button"
+                    data-sound="none"
+                    onClick={toggleSound}
+                    aria-label={soundEnabled ? 'Mute sound' : 'Unmute sound'}
+                    title={soundEnabled ? 'Mute all audio' : 'Enable audio'}
+                    className={`rounded p-0.5 transition-colors cursor-pointer ${
+                      soundEnabled
+                        ? 'text-teal-700 hover:bg-teal-50'
+                        : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600'
+                    }`}
+                  >
+                    {soundEnabled && soundVolume > 0 ? (
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    data-sound="none"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={soundEnabled ? Math.round(soundVolume * 100) : 0}
+                    onChange={(e) => setSoundVolume(Number(e.target.value) / 100)}
+                    aria-label="Master sound volume"
+                    className="h-1.5 w-16 accent-teal-600 cursor-pointer"
+                  />
+                  <span className="w-7 text-right font-mono text-[10px] font-semibold tabular-nums text-slate-600">
+                    {soundEnabled ? `${Math.round(soundVolume * 100)}%` : 'Off'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSirensEnabled(!sirensEnabled)}
+                    title={
+                      sirensEnabled
+                        ? 'Mute emergency sirens, horns & road ambience'
+                        : 'Enable emergency sirens, horns & road ambience'
+                    }
+                    aria-label={sirensEnabled ? 'Disable sirens and horns' : 'Enable sirens and horns'}
+                    aria-pressed={sirensEnabled}
+                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      sirensEnabled && soundEnabled
+                        ? 'border-rose-200 bg-rose-50 text-rose-700'
+                        : 'border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    <Siren className="h-3 w-3" aria-hidden="true" />
+                    <span className="hidden sm:inline">Sirens</span>
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={toggleLighting}

@@ -47,9 +47,10 @@ const TOOLTIP_STYLE = {
   backgroundColor: '#FFFFFF',
   border: '1px solid #E2E8F0',
   borderRadius: '10px',
-  boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
+  boxShadow: '0 12px 32px -6px rgba(15,23,42,0.14), 0 2px 6px rgba(15,23,42,0.05)',
   fontSize: '12px',
   color: '#0F172A',
+  padding: '8px 12px',
 };
 
 const VEHICLE_COLORS: Record<string, string> = {
@@ -618,9 +619,16 @@ export function AnalyticsPage({ onNotify }: AnalyticsPageProps) {
             <ShieldCheck className="h-4 w-4" aria-hidden="true" />
             <span>{activeResult.safetyOk ? '0 Conflicts' : `${activeResult.safetyIssueCount} Issues`}</span>
           </div>
-          <div className="mt-0.5 text-[10px] text-slate-500 tabular-nums">
+          <div
+            className="mt-0.5 text-[10px] text-slate-500 tabular-nums"
+            title={
+              session.emergencyStats.enabled
+                ? 'Includes a scripted emergency drill — differs from ComparisonPage presets (no drill).'
+                : undefined
+            }
+          >
             {session.emergencyStats.enabled
-              ? `Drill: ${session.emergencyStats.adaptivePriorityGrants} grants`
+              ? `Drill on · ${session.emergencyStats.adaptivePriorityGrants} grants`
               : `${emergencySummary?.totalLoggedEvents ?? 0} logged drills`}
           </div>
         </div>
@@ -852,7 +860,12 @@ export function AnalyticsPage({ onNotify }: AnalyticsPageProps) {
                   {session.emergencyStats.enabled ? session.emergencyStats.category : 'Disabled'}
                 </span>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">{session.emergencyStats.note}</p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                {session.emergencyStats.note}
+                {session.emergencyStats.enabled
+                  ? ' (Note: ComparisonPage presets run without an emergency drill, so absolute waits may differ slightly.)'
+                  : ''}
+              </p>
               {session.emergencyStats.enabled && (
                 <div className="mt-2.5 grid grid-cols-3 gap-2 text-center font-mono">
                   <div className="rounded bg-white p-1.5 border border-slate-200">

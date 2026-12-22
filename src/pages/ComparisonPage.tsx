@@ -46,9 +46,10 @@ const TOOLTIP_STYLE = {
   backgroundColor: '#FFFFFF',
   border: '1px solid #E2E8F0',
   borderRadius: '10px',
-  boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
+  boxShadow: '0 12px 32px -6px rgba(15,23,42,0.14), 0 2px 6px rgba(15,23,42,0.05)',
   fontSize: '12px',
   color: '#0F172A',
+  padding: '8px 12px',
 };
 
 function formatSignedDiff(diff: number, unit: string): string {

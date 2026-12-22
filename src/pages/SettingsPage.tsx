@@ -1,5 +1,28 @@
-import { Play, RotateCcw } from 'lucide-react';
+import { Music, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import type { AppSettings } from '../types/traffic';
+import { useSound } from '../context/SoundContext';
+import type { SoundEffectId } from '../utils/soundEngine';
+
+const SOUND_PREVIEW_ITEMS: Array<{ id: SoundEffectId; label: string }> = [
+  { id: 'click', label: 'Click' },
+  { id: 'nav', label: 'Transition' },
+  { id: 'aiProcess', label: 'AI Pulse' },
+  { id: 'success', label: 'Success' },
+  { id: 'error', label: 'Alert' },
+  { id: 'toggleOn', label: 'Toggle' },
+  { id: 'card', label: 'Card Pop' },
+  { id: 'modalOpen', label: 'Modal Open' },
+  { id: 'modalClose', label: 'Modal Close' },
+  { id: 'submit', label: 'Submit' },
+  { id: 'select', label: 'Dropdown' },
+  { id: 'sliderTick', label: 'Slider' },
+  { id: 'pedWalk', label: 'Crosswalk Walk' },
+  { id: 'carHorn', label: 'Car Horn' },
+  { id: 'busHorn', label: 'Bus Horn' },
+  { id: 'ambulanceSiren', label: 'Ambulance Siren' },
+  { id: 'policeSiren', label: 'Police Siren' },
+  { id: 'fireSiren', label: 'Fire Engine Siren' },
+];
 
 interface SettingsPageProps {
   settings: AppSettings;
@@ -14,6 +37,7 @@ export function SettingsPage({
   onReplayIntro,
   onResetAllData,
 }: SettingsPageProps) {
+  const sound = useSound();
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
   };
@@ -129,6 +153,141 @@ export function SettingsPage({
             <option value="standard">Standard (Shadows &amp; Crisp DPI)</option>
             <option value="eco">Eco (Low-Spec / Smooth FPS)</option>
           </select>
+        </div>
+
+        <div className="space-y-3 p-5">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                {sound.enabled ? (
+                  <Volume2 className="h-4 w-4 text-teal-600" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                )}
+                <span>Interface sound effects</span>
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                Subtle synthesized cues for clicks, toggles, navigation, modals, confirmations, and
+                alerts. Off whenever muted and always respects browser autoplay rules.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              data-sound="none"
+              checked={settings.soundEnabled !== false}
+              onChange={(e) => {
+                sound.setEnabled(e.target.checked);
+              }}
+              className="h-4 w-4 accent-teal-600 cursor-pointer"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+            <label htmlFor="settings-master-volume" className="text-xs font-semibold text-slate-700">
+              Master volume
+            </label>
+            <div className="flex items-center gap-3">
+              <input
+                id="settings-master-volume"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={sound.enabled ? Math.round(sound.volume * 100) : 0}
+                onChange={(e) => sound.setVolume(Number(e.target.value) / 100)}
+                aria-label="Master sound volume"
+                className="h-1.5 w-40 cursor-pointer accent-teal-600 sm:w-52"
+              />
+              <span className="w-9 text-right font-mono text-xs font-semibold tabular-nums text-slate-800">
+                {sound.enabled ? `${Math.round(sound.volume * 100)}%` : '0%'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 pt-1">
+            <div>
+              <div className="text-xs font-semibold text-slate-800">
+                Emergency sirens, vehicle horns &amp; road ambience
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                Toggle live looping Ambulance, Police, and Fire Engine sirens plus horns and road
+                hush independently of subtle UI clicks.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.sirensEnabled !== false}
+              onChange={(e) => sound.setSirensEnabled(e.target.checked)}
+              className="h-4 w-4 accent-teal-600 cursor-pointer"
+            />
+          </div>
+
+          <div className="space-y-2.5 border-t border-slate-100 pt-3">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <Music className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+                  <span>Entrance &amp; ambient background music</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  Calm smart-city soundscape played during the opening sequence and dashboard pages.
+                  Automatically fades out inside the 3D Traffic Simulation so horns and sirens stay
+                  clear.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.musicEnabled !== false}
+                onChange={(e) => sound.setMusicEnabled(e.target.checked)}
+                className="h-4 w-4 accent-blue-600 cursor-pointer"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label htmlFor="settings-music-volume" className="text-[11px] font-semibold text-slate-600">
+                Music volume
+              </label>
+              <div className="flex items-center gap-2.5">
+                <input
+                  id="settings-music-volume"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={settings.musicEnabled !== false ? Math.round((settings.musicVolume ?? 0.45) * 100) : 0}
+                  onChange={(e) => sound.setMusicVolume(Number(e.target.value) / 100)}
+                  aria-label="Background music volume"
+                  className="h-1.5 w-36 cursor-pointer accent-blue-600 sm:w-44"
+                />
+                <span className="w-8 text-right font-mono text-[11px] font-semibold tabular-nums text-slate-700">
+                  {settings.musicEnabled !== false ? `${Math.round((settings.musicVolume ?? 0.45) * 100)}%` : '0%'}
+                </span>
+                <button
+                  type="button"
+                  data-sound="none"
+                  onClick={() => sound.playEntranceTheme(true)}
+                  className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-100 cursor-pointer whitespace-nowrap"
+                >
+                  Preview Entrance
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {sound.enabled && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {SOUND_PREVIEW_ITEMS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-sound="none"
+                  onClick={() => sound.play(item.id, { force: true })}
+                  className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-teal-500/40 hover:bg-teal-50 hover:text-teal-800 cursor-pointer"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

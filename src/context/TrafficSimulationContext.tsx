@@ -30,6 +30,7 @@ import {
   fetchAnalyticsSessions,
   type AnalyticsSessionsResponse,
 } from '../services/api';
+import { soundEngine } from '../utils/soundEngine';
 
 export interface TrafficSimulationContextValue {
   engine: TrafficNetworkEngine;
@@ -182,6 +183,34 @@ export function TrafficSimulationProvider({
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
   }, [engine, sceneAttached]);
+
+  // Continuous realistic emergency sirens: loop seamlessly while any Ambulance, Police,
+  // or Fire Engine is active on the road, and fade out immediately when it exits or pauses.
+  let hasAmbulance = false;
+  let hasPolice = false;
+  let hasFire = false;
+  for (let i = 0; i < vehicles.length; i++) {
+    const v = vehicles[i];
+    if (v.type === 'Emergency') {
+      if (v.emergencyCategory === 'Police') hasPolice = true;
+      else if (v.emergencyCategory === 'Fire and Rescue') hasFire = true;
+      else hasAmbulance = true;
+    }
+  }
+  const isSimRunning = runState === 'running';
+
+  useEffect(() => {
+    soundEngine.syncEmergencySirens(
+      { ambulance: hasAmbulance, police: hasPolice, fire: hasFire },
+      isSimRunning,
+    );
+  }, [hasAmbulance, hasPolice, hasFire, isSimRunning]);
+
+  useEffect(() => {
+    return () => {
+      soundEngine.stopAllEmergencySirens();
+    };
+  }, []);
 
   const start = useCallback(() => {
     engine.start();

@@ -7,6 +7,7 @@ import {
   TrafficSimulationProvider,
   useTrafficSimulation,
 } from './context/TrafficSimulationContext';
+import { SoundProvider, useSound } from './context/SoundContext';
 import { OverviewPage } from './pages/OverviewPage';
 import { MonitoringPage } from './pages/MonitoringPage';
 import { Simulation3DPage } from './pages/Simulation3DPage';
@@ -70,6 +71,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   refreshIntervalSec: 1,
   showDataSourceNotice: true,
   renderQuality: 'standard',
+  soundEnabled: true,
+  soundVolume: 0.85,
+  sirensEnabled: true,
+  musicEnabled: true,
+  musicVolume: 0.45,
 };
 
 function loadSettings(): AppSettings {
@@ -127,6 +133,7 @@ function AppShell({
   onSettingsChange: (next: AppSettings) => void;
 }) {
   const sim = useTrafficSimulation();
+  const sound = useSound();
   const [showIntro, setShowIntro] = useState(true);
   const [activePage, setActivePage] = useState<NavPageId>(() => readInitialHashPage());
   const [navHistory, setNavHistory] = useState<NavPageId[]>([]);
@@ -134,6 +141,7 @@ function AppShell({
   const navigate = useCallback(
     (page: NavPageId) => {
       if (page === activePage) return;
+      sound.play('nav');
       setNavHistory((prev) => [...prev.slice(-19), activePage]);
       setActivePage(page);
       try {
@@ -142,12 +150,13 @@ function AppShell({
         // ignore history API errors in sandboxed iframes
       }
     },
-    [activePage],
+    [activePage, sound],
   );
 
   const handleBack = useCallback(() => {
     setNavHistory((prev) => {
       if (prev.length === 0) return prev;
+      sound.play('nav');
       const target = prev[prev.length - 1];
       setActivePage(target);
       try {
@@ -157,7 +166,7 @@ function AppShell({
       }
       return prev.slice(0, -1);
     });
-  }, []);
+  }, [sound]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -171,6 +180,12 @@ function AppShell({
       window.removeEventListener('hashchange', onPopState);
     };
   }, []);
+
+  // Automatically shut down ambient entrance/website music whenever inside 3D Simulation
+  const setMusicSuppressed = sound.setMusicSuppressed;
+  useEffect(() => {
+    setMusicSuppressed(activePage === 'simulation');
+  }, [activePage, setMusicSuppressed]);
 
   const [loading, setLoading] = useState(true);
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
@@ -189,9 +204,21 @@ function AppShell({
   const [simClock, setSimClock] = useState(() => formatClockTime(new Date()));
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'success' } | null>(null);
 
-  const notify = useCallback((message: string, tone: 'info' | 'success' = 'info') => {
-    setToast({ message, tone });
-  }, []);
+  const notify = useCallback(
+    (message: string, tone: 'info' | 'success' = 'info') => {
+      setToast({ message, tone });
+      if (tone === 'success') {
+        sound.play('success');
+      } else if (
+        /\b(error|failed|unable|invalid|unavailable|could not|not connected|please choose)\b/i.test(
+          message,
+        )
+      ) {
+        sound.play('error');
+      }
+    },
+    [sound],
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -503,6 +530,7 @@ function AppShell({
             defaultShowDemoOverlay={settings.showDemoOverlayOnOverview}
             onNavigate={navigate}
             onCycleSignal={handleCycleSignal}
+            onNotify={notify}
           />
         );
       case 'monitoring':
@@ -679,9 +707,42 @@ export default function App() {
     }
   }, [settings]);
 
+  const handleSoundEnabledChange = useCallback((next: boolean) => {
+    setSettings((prev) => ({ ...prev, soundEnabled: next }));
+  }, []);
+
+  const handleSoundVolumeChange = useCallback((next: number) => {
+    setSettings((prev) => ({ ...prev, soundVolume: next }));
+  }, []);
+
+  const handleSirensEnabledChange = useCallback((next: boolean) => {
+    setSettings((prev) => ({ ...prev, sirensEnabled: next }));
+  }, []);
+
+  const handleMusicEnabledChange = useCallback((next: boolean) => {
+    setSettings((prev) => ({ ...prev, musicEnabled: next }));
+  }, []);
+
+  const handleMusicVolumeChange = useCallback((next: number) => {
+    setSettings((prev) => ({ ...prev, musicVolume: next }));
+  }, []);
+
   return (
-    <TrafficSimulationProvider defaultSpeedMultiplier={settings.simulationSpeedMultiplier}>
-      <AppShell settings={settings} onSettingsChange={setSettings} />
-    </TrafficSimulationProvider>
+    <SoundProvider
+      enabled={settings.soundEnabled !== false}
+      onChangeEnabled={handleSoundEnabledChange}
+      volume={settings.soundVolume ?? 0.85}
+      onChangeVolume={handleSoundVolumeChange}
+      sirensEnabled={settings.sirensEnabled !== false}
+      onChangeSirensEnabled={handleSirensEnabledChange}
+      musicEnabled={settings.musicEnabled !== false}
+      onChangeMusicEnabled={handleMusicEnabledChange}
+      musicVolume={settings.musicVolume ?? 0.45}
+      onChangeMusicVolume={handleMusicVolumeChange}
+    >
+      <TrafficSimulationProvider defaultSpeedMultiplier={settings.simulationSpeedMultiplier}>
+        <AppShell settings={settings} onSettingsChange={setSettings} />
+      </TrafficSimulationProvider>
+    </SoundProvider>
   );
 }

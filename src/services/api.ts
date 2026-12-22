@@ -341,3 +341,80 @@ export async function fetchOperators(): Promise<AdminOperator[]> {
 export async function resetDemoData(): Promise<void> {
   await safeJson('/api/reset', { method: 'POST' }, () => ({ ok: true }));
 }
+
+export interface AiStatusResponse {
+  configured: boolean;
+  model: string;
+  capabilities: string[];
+}
+
+export interface AiBriefingPayload {
+  headline: string;
+  congestionAssessment: string;
+  topActions: string[];
+  emergencyReadiness: string;
+  expectedImpact: string;
+}
+
+export async function fetchAiStatus(): Promise<AiStatusResponse> {
+  return safeJson<AiStatusResponse>('/api/ai/status', undefined, () => ({
+    configured: false,
+    model: 'gemini-helium',
+    capabilities: [
+      'Executive Traffic Command Briefing',
+      'Adaptive Signal Timing Recommendations',
+      'Emergency Green-Corridor Strategy Q&A',
+      'Live Corridor Bottleneck Diagnostics',
+    ],
+  }));
+}
+
+export async function generateAiBriefing(
+  context: Record<string, unknown>,
+): Promise<{ briefing: AiBriefingPayload; generatedAt: string; model: string }> {
+  const res = await fetch('/api/ai/briefing', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ context }),
+  });
+  const data = (await res.json()) as {
+    briefing?: AiBriefingPayload;
+    generatedAt?: string;
+    model?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.briefing) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return {
+    briefing: data.briefing,
+    generatedAt: data.generatedAt ?? new Date().toISOString(),
+    model: data.model ?? 'gemini-helium',
+  };
+}
+
+export async function askAiAdvisor(
+  question: string,
+  context: Record<string, unknown>,
+): Promise<{ answer: string; generatedAt: string; model: string }> {
+  const res = await fetch('/api/ai/ask', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question, context }),
+  });
+  const data = (await res.json()) as {
+    answer?: string;
+    generatedAt?: string;
+    model?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.answer) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return {
+    answer: data.answer,
+    generatedAt: data.generatedAt ?? new Date().toISOString(),
+    model: data.model ?? 'gemini-helium',
+  };
+}
+

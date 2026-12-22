@@ -1,7 +1,9 @@
+import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { registerGeminiRoutes } from './src/server/geminiRoutes.ts';
 import {
   INITIAL_ALERTS,
   INITIAL_CAMERAS,
@@ -281,6 +283,41 @@ async function startServer() {
 
   app.get('/api/overview', (_req, res) => {
     res.json(buildOverview());
+  });
+
+  registerGeminiRoutes(app, () => {
+    const ov = buildOverview();
+    return {
+      summary: ov.summary,
+      breakdown: ov.breakdown,
+      activeEmergencies: emergencies
+        .filter((e) => e.status === 'Active Simulation')
+        .map((e) => ({
+          unitCode: e.unitCode,
+          category: e.category ?? e.unitType,
+          origin: e.origin,
+          destination: e.destination,
+          baselineEtaMin: e.baselineEtaMin,
+          greenCorridorEtaMin: e.greenCorridorEtaMin,
+        })),
+      openAlerts: ov.alerts
+        .filter((a) => a.status !== 'Resolved')
+        .slice(0, 6)
+        .map((a) => ({ title: a.title, location: a.location, severity: a.severity })),
+      topCongestedCameras: cameras
+        .filter((c) => c.status === 'Active')
+        .sort((a, b) => b.densityPercent - a.densityPercent)
+        .slice(0, 4)
+        .map((c) => ({
+          code: c.code,
+          intersection: c.intersection,
+          densityPercent: c.densityPercent,
+          avgWaitSec: c.avgWaitSec,
+          signalPhase: c.signalPhase,
+          signalMode: c.signalMode,
+        })),
+      storedSessionCount: analyticsSessions.length,
+    };
   });
 
   app.get('/api/cameras', (_req, res) => {

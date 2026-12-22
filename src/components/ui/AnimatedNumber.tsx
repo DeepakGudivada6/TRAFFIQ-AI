@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion } from '../../utils/formatters';
 
 interface AnimatedNumberProps {
@@ -15,34 +15,38 @@ export function AnimatedNumber({
   className = '',
 }: AnimatedNumberProps) {
   const [display, setDisplay] = useState(value);
+  const currentRef = useRef(value);
 
   useEffect(() => {
     if (prefersReducedMotion()) {
+      currentRef.current = value;
       setDisplay(value);
       return;
     }
 
-    const start = display;
+    const start = currentRef.current;
     const diff = value - start;
-    if (Math.abs(diff) < 0.01) {
+    if (Math.abs(diff) < 0.005) {
+      currentRef.current = value;
       setDisplay(value);
       return;
     }
 
-    const duration = 420;
+    const duration = 480;
     const t0 = performance.now();
     let raf = 0;
 
     const step = (now: number) => {
       const p = Math.min((now - t0) / duration, 1);
       const eased = 1 - Math.pow(1 - p, 3);
-      setDisplay(start + diff * eased);
+      const next = start + diff * eased;
+      currentRef.current = next;
+      setDisplay(next);
       if (p < 1) raf = requestAnimationFrame(step);
     };
 
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
   const formatted =

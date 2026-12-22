@@ -253,6 +253,11 @@ export interface AppSettings {
   refreshIntervalSec: number;
   showDataSourceNotice: boolean;
   renderQuality?: 'standard' | 'eco';
+  soundEnabled?: boolean;
+  soundVolume?: number;
+  sirensEnabled?: boolean;
+  musicEnabled?: boolean;
+  musicVolume?: number;
 }
 
 export interface AdminOperator {

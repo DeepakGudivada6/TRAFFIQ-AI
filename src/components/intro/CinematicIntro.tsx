@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, FastForward } from 'lucide-react';
+import { Activity, FastForward, Music, VolumeX } from 'lucide-react';
 import { INTRO_FALLBACK_IMAGE, INTRO_VIDEO_PATH } from '../../data/mediaAssets';
 import { prefersReducedMotion } from '../../utils/formatters';
+import { useSound } from '../../context/SoundContext';
 
 interface CinematicIntroProps {
   onEnter: () => void;
@@ -18,10 +19,12 @@ const REDUCED_HOLD_MS = 1800;
 
 export function CinematicIntro({ onEnter, reducedMotionOverride = false }: CinematicIntroProps) {
   const reduced = reducedMotionOverride || prefersReducedMotion();
+  const sound = useSound();
   const [elapsedMs, setElapsedMs] = useState(reduced ? BRAND_REVEAL_START_MS : 0);
   const [videoFailed, setVideoFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const [exiting, setExiting] = useState(false);
+  const [introAudioStarted, setIntroAudioStarted] = useState(false);
 
   const onEnterRef = useRef(onEnter);
   onEnterRef.current = onEnter;
@@ -109,6 +112,26 @@ export function CinematicIntro({ onEnter, reducedMotionOverride = false }: Cinem
     }
   }, [videoFailed]);
 
+  // Attempt the smart-city entrance theme (works immediately on replay or after user gesture).
+  useEffect(() => {
+    if (!sound.enabled || !sound.musicEnabled) return;
+    sound.playEntranceTheme();
+    setIntroAudioStarted(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleToggleIntroAudio = useCallback(() => {
+    if (sound.enabled && sound.musicEnabled && introAudioStarted) {
+      sound.setMusicEnabled(false);
+      setIntroAudioStarted(false);
+    } else {
+      if (!sound.enabled) sound.setEnabled(true);
+      sound.setMusicEnabled(true);
+      sound.playEntranceTheme(true);
+      setIntroAudioStarted(true);
+    }
+  }, [introAudioStarted, sound]);
+
   const inCoordination = !reduced && elapsedMs >= COORDINATION_START_MS && elapsedMs < EXIT_START_MS;
   const showBrand = reduced || elapsedMs >= BRAND_REVEAL_START_MS;
 
@@ -190,6 +213,27 @@ export function CinematicIntro({ onEnter, reducedMotionOverride = false }: Cinem
           }`}
         />
       </div>
+
+      {/* One-tap entrance music unlock / mute pill (bottom-left) */}
+      <button
+        type="button"
+        data-sound="none"
+        onClick={handleToggleIntroAudio}
+        aria-label={sound.enabled && sound.musicEnabled && introAudioStarted ? 'Mute intro music' : 'Play intro music'}
+        className="absolute bottom-6 left-5 z-20 inline-flex items-center gap-2 rounded-lg border border-white/25 bg-slate-950/45 px-3 py-2 text-xs font-semibold tracking-wide text-white backdrop-blur-md transition-colors hover:bg-slate-950/75 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 sm:bottom-8 sm:left-8 cursor-pointer"
+      >
+        {sound.enabled && sound.musicEnabled && introAudioStarted ? (
+          <>
+            <Music className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+            <span>Intro Music On</span>
+          </>
+        ) : (
+          <>
+            <VolumeX className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />
+            <span>Play Intro Music</span>
+          </>
+        )}
+      </button>
 
       {/* Visible Skip Intro control */}
       <button

@@ -14,6 +14,7 @@ import {
 import { ArrowRight, Eye, EyeOff, Siren } from 'lucide-react';
 import { CameraViewport } from '../components/ui/CameraViewport';
 import { AnimatedNumber } from '../components/ui/AnimatedNumber';
+import { AiTrafficBriefing } from '../components/ui/AiTrafficBriefing';
 import { useTrafficSimulation } from '../context/TrafficSimulationContext';
 import type { CameraFeed, NavPageId, OverviewPayload } from '../types/traffic';
 import { congestionColorClass, formatNumber, signalColorClass } from '../utils/formatters';
@@ -26,6 +27,7 @@ interface OverviewPageProps {
   defaultShowDemoOverlay: boolean;
   onNavigate: (page: NavPageId) => void;
   onCycleSignal: (cam: CameraFeed) => void;
+  onNotify?: (msg: string, tone?: 'info' | 'success') => void;
 }
 
 const CLASS_BAR_COLORS = ['#0D9488', '#2563EB', '#F59E0B', '#4F46E5', '#EA580C'];
@@ -38,6 +40,7 @@ export function OverviewPage({
   defaultShowDemoOverlay,
   onNavigate,
   onCycleSignal,
+  onNotify,
 }: OverviewPageProps) {
   const [showOverlay, setShowOverlay] = useState(defaultShowDemoOverlay);
   const sim = useTrafficSimulation();
@@ -394,13 +397,14 @@ export function OverviewPage({
                     backgroundColor: '#FFFFFF',
                     border: '1px solid #E2E8F0',
                     borderRadius: '10px',
-                    boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
+                    boxShadow: '0 12px 32px -6px rgba(15,23,42,0.14), 0 2px 6px rgba(15,23,42,0.05)',
                     fontSize: '12px',
                     color: '#0F172A',
+                    padding: '8px 12px',
                   }}
                 />
-                <Area type="monotone" dataKey="total" name="Total vehicles" stroke="#0D9488" strokeWidth={2.4} fill="url(#flowTealLight)" />
-                <Area type="monotone" dataKey="motorcycles" name="Motorcycles" stroke="#2563EB" strokeWidth={1.9} fill="url(#bikeBlueLight)" />
+                <Area type="monotone" dataKey="total" name="Total vehicles" stroke="#0D9488" strokeWidth={2.4} fill="url(#flowTealLight)" animationDuration={650} />
+                <Area type="monotone" dataKey="motorcycles" name="Motorcycles" stroke="#2563EB" strokeWidth={1.9} fill="url(#bikeBlueLight)" animationDuration={700} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -435,12 +439,13 @@ export function OverviewPage({
                     backgroundColor: '#FFFFFF',
                     border: '1px solid #E2E8F0',
                     borderRadius: '10px',
-                    boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
+                    boxShadow: '0 12px 32px -6px rgba(15,23,42,0.14), 0 2px 6px rgba(15,23,42,0.05)',
                     fontSize: '12px',
                     color: '#0F172A',
+                    padding: '8px 12px',
                   }}
                 />
-                <Bar dataKey="count" radius={[0, 6, 6, 0]} barSize={20}>
+                <Bar dataKey="count" radius={[0, 6, 6, 0]} barSize={20} animationDuration={650}>
                   {classificationData.map((entry, idx) => (
                     <Cell
                       key={entry.category}
@@ -520,6 +525,8 @@ export function OverviewPage({
           </table>
         </div>
       </section>
+
+      <AiTrafficBriefing onNotify={onNotify} />
     </div>
   );
 }

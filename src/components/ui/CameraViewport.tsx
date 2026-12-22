@@ -69,30 +69,46 @@ export function CameraViewport({
       {/* Demo simulated bounding boxes */}
       {visibleBoxes.map((box) => {
         const stroke = BOX_COLORS[box.label];
+        const boxStyle = {
+          left: `${box.x}%`,
+          top: `${box.y}%`,
+          width: `${box.width}%`,
+          height: `${box.height}%`,
+          border: `2px solid ${stroke}`,
+          backgroundColor: `${stroke}20`,
+        };
+        const labelEl = !compact ? (
+          <span
+            className="pointer-events-none absolute -top-5 left-0 whitespace-nowrap rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-white shadow-sm"
+            style={{ backgroundColor: stroke }}
+          >
+            {box.label} {Math.round(box.confidence * 100)}%
+          </span>
+        ) : null;
+
+        if (!onSelectBox) {
+          return (
+            <div
+              key={box.id}
+              aria-hidden="true"
+              className="pointer-events-none absolute rounded-[2px]"
+              style={boxStyle}
+            >
+              {labelEl}
+            </div>
+          );
+        }
+
         return (
           <button
             key={box.id}
             type="button"
-            onClick={() => onSelectBox?.(box)}
+            onClick={() => onSelectBox(box)}
             title={`${box.label} · ${Math.round(box.confidence * 100)}% simulated overlay`}
             className="absolute cursor-pointer rounded-[2px] transition-opacity hover:opacity-100"
-            style={{
-              left: `${box.x}%`,
-              top: `${box.y}%`,
-              width: `${box.width}%`,
-              height: `${box.height}%`,
-              border: `2px solid ${stroke}`,
-              backgroundColor: `${stroke}20`,
-            }}
+            style={boxStyle}
           >
-            {!compact && (
-              <span
-                className="pointer-events-none absolute -top-5 left-0 whitespace-nowrap rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-white shadow-sm"
-                style={{ backgroundColor: stroke }}
-              >
-                {box.label} {Math.round(box.confidence * 100)}%
-              </span>
-            )}
+            {labelEl}
           </button>
         );
       })}
