@@ -1,0 +1,25 @@
+# TRAFFIQ AI - Windows + NVIDIA GPU (CUDA) Setup Instructions
+#
+# Step 1: Create and activate a virtual environment (PowerShell):
+#   py -3.11 -m venv .venv
+#   .venv\Scripts\Activate.ps1
+#
+# Step 2: Check your installed NVIDIA driver / CUDA version:
+#   nvidia-smi
+#
+# Step 3: Install PyTorch WITH CUDA support BEFORE requirements.txt
+#   (Pick the wheel matching your nvidia-smi CUDA version, e.g., cu124 or cu121):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+#
+#   Alternative for CUDA 12.1:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+#
+# Step 4: Install the rest of the CV service dependencies:
+#   pip install -r requirements.txt
+#
+# Step 5: Verify GPU detection:
+#   python test_cli.py --check
+#
+# If no NVIDIA GPU is available, skip Step 3 and simply run:
+#   pip install -r requirements.txt
+# The service automatically falls back to CPU inference.

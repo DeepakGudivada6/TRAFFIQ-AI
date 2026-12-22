@@ -1,0 +1,6 @@
+{
+  "name": "TRAFFIQ AI",
+  "description": "Intelligent traffic management and dynamic traffic signal optimization platform for Indian smart cities.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

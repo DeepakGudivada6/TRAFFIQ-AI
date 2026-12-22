@@ -1,0 +1,11 @@
+# TRAFFIQ AI - Local Computer Vision Service Dependencies (Open Source, CPU baseline)
+# For Windows + NVIDIA GPU acceleration, install PyTorch CUDA first using:
+#   requirements-windows-cuda.txt
+
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+opencv-python>=4.10.0
+numpy>=1.26.0
+ultralytics>=8.3.0
+lapx>=0.5.9
