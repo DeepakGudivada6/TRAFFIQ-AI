@@ -1,14 +1,17 @@
 import { useState, type ReactNode } from 'react';
 import {
   Activity,
+  ArrowLeft,
   BarChart3,
   Box,
   Camera,
   FileText,
   LayoutDashboard,
   Menu,
+  Pause,
   Play,
   Receipt,
+  RotateCcw,
   Route,
   Scale,
   ScanEye,
@@ -20,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { NavPageId } from '../../types/traffic';
 import { SYNTHETIC_NOTICE } from '../../data/demoData';
+import { useTrafficSimulation } from '../../context/TrafficSimulationContext';
 
 export interface NavItem {
   id: NavPageId;
@@ -47,6 +51,8 @@ export const NAV_ITEMS: NavItem[] = [
 interface ControlShellProps {
   activePage: NavPageId;
   onNavigate: (page: NavPageId) => void;
+  canGoBack?: boolean;
+  onBack?: () => void;
   onReplayIntro: () => void;
   showNoticeBanner: boolean;
   simClockLabel: string;
@@ -58,12 +64,15 @@ const SECTIONS: NavItem['section'][] = ['Control', 'Enforcement', 'Insights', 'S
 export function ControlShell({
   activePage,
   onNavigate,
+  canGoBack = false,
+  onBack,
   onReplayIntro,
   showNoticeBanner,
   simClockLabel,
   children,
 }: ControlShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const sim = useTrafficSimulation();
 
   const currentItem = NAV_ITEMS.find((i) => i.id === activePage) ?? NAV_ITEMS[0];
 
@@ -182,7 +191,7 @@ export function ControlShell({
       <div className="flex min-h-screen flex-1 flex-col lg:pl-64">
         {/* Clean 3-zone top bar */}
         <header className="no-print sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-sm md:px-7">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -191,16 +200,38 @@ export function ControlShell({
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
-            <div className="flex min-w-0 items-center gap-2 text-sm">
-              <span className="hidden text-slate-400 sm:inline">Control Center</span>
+            {canGoBack && onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                title="Go back to previous page"
+                aria-label="Go back to previous page"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:border-teal-500/40 hover:text-teal-700 cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Back</span>
+              </button>
+            )}
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+              <button
+                type="button"
+                onClick={() => onNavigate('overview')}
+                className="hidden text-slate-400 hover:text-teal-700 sm:inline cursor-pointer whitespace-nowrap"
+              >
+                Control Center
+              </button>
               <span className="hidden text-slate-300 sm:inline" aria-hidden="true">/</span>
+              <span className="hidden text-slate-500 md:inline whitespace-nowrap">
+                {currentItem.section}
+              </span>
+              <span className="hidden text-slate-300 md:inline" aria-hidden="true">/</span>
               <h1 className="truncate font-display text-base font-bold text-slate-900 md:text-lg">
                 {currentItem.label}
               </h1>
-            </div>
+            </nav>
           </div>
 
-          <div className="flex items-center gap-5 shrink-0">
+          <div className="flex items-center gap-4 shrink-0">
             <div className="hidden items-center gap-2 text-xs text-slate-500 md:flex">
               <span className="font-medium text-teal-700">Demo mode</span>
               <span aria-hidden="true" className="text-slate-300">·</span>
@@ -217,9 +248,100 @@ export function ControlShell({
           </div>
         </header>
 
+        {/* System-wide shared simulation controls strip */}
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-1.5 text-[11px] md:px-7">
+          <div className="flex flex-wrap items-center gap-2.5 text-slate-600">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  sim.runState === 'running' ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+              Shared Engine
+            </span>
+            <span className="font-mono tabular-nums text-slate-700">
+              t={sim.metrics.simTimeSec.toFixed(1)}s
+            </span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
+              {sim.metrics.activeVehicles} active / {sim.metrics.queuedVehicles} queued
+            </span>
+            <span className="hidden text-slate-300 sm:inline" aria-hidden="true">·</span>
+            <span className="hidden capitalize text-slate-700 sm:inline">
+              {sim.signalMode === 'adaptive' ? 'Adaptive' : 'Fixed-Time'}
+            </span>
+            {sim.metrics.activeEmergencyCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate('emergency')}
+                className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+              >
+                <Siren className="h-3 w-3" aria-hidden="true" />
+                {sim.metrics.activeEmergencyCount} emergency active
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex rounded-md border border-slate-200 bg-[#EEF3F8] p-0.5" role="group" aria-label="Selected intersection">
+              {(['INT_A', 'INT_B'] as const).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => sim.setSelectedIntersection(id)}
+                  className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors cursor-pointer ${
+                    sim.selectedIntersection === id
+                      ? 'bg-white text-teal-800 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {id === 'INT_A' ? 'INT-A' : 'INT-B'}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={sim.toggleRun}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-teal-500/40 hover:text-teal-700 cursor-pointer"
+            >
+              {sim.runState === 'running' ? (
+                <>
+                  <Pause className="h-3 w-3 text-amber-600" aria-hidden="true" />
+                  <span>Pause</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3 text-emerald-600" aria-hidden="true" />
+                  <span>Resume</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => sim.reset()}
+              title="Reset shared simulation engine"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-slate-300 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3 text-slate-500" aria-hidden="true" />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
+            <select
+              aria-label="Simulation speed"
+              value={sim.speed}
+              onChange={(e) => sim.setSpeed(Number(e.target.value))}
+              className="rounded-md border border-slate-200 bg-white px-1.5 py-1 font-mono text-[10px] font-semibold text-slate-700 cursor-pointer"
+            >
+              <option value={0.5}>0.5×</option>
+              <option value={1}>1×</option>
+              <option value={2}>2×</option>
+              <option value={4}>4×</option>
+            </select>
+          </div>
+        </div>
+
         {/* Honest synthetic data notice */}
         {showNoticeBanner && (
-          <div className="no-print border-b border-slate-200 bg-[#EEF3F8] px-4 py-2 text-[11px] font-medium text-slate-600 md:px-7">
+          <div className="no-print border-b border-slate-200 bg-[#EEF3F8] px-4 py-1.5 text-[11px] font-medium text-slate-600 md:px-7">
             {SYNTHETIC_NOTICE}
           </div>
         )}

@@ -563,7 +563,7 @@ export function runAndRecordAnalyticsSession(rawConfig: AnalyticsRunConfig): Sto
   const volumeByInterval: AnalyticsIntervalVolumePoint[] = [];
   let prevFixedDone = 0;
   let prevAdaptiveDone = 0;
-  let prevFixedByType: Record<SimVehicleType, number> = { Car: 0, Motorcycle: 0, Bus: 0, Truck: 0, Emergency: 0 };
+  let prevAdaptiveByType: Record<SimVehicleType, number> = { Car: 0, Motorcycle: 0, Bus: 0, Truck: 0, Emergency: 0 };
   let prevBucketSec = 0;
 
   const meanDensPct = (m: ReturnType<TrafficNetworkEngine['getMetrics']>, id: 'INT_A' | 'INT_B') => {
@@ -691,11 +691,11 @@ export function runAndRecordAnalyticsSession(rawConfig: AnalyticsRunConfig): Sto
         bucket: `${prevBucketSec}–${tSec}s`,
         startSec: prevBucketSec,
         endSec: tSec,
-        cars: Math.max(0, am.completedByType.Car - prevFixedByType.Car),
-        motorcycles: Math.max(0, am.completedByType.Motorcycle - prevFixedByType.Motorcycle),
-        buses: Math.max(0, am.completedByType.Bus - prevFixedByType.Bus),
-        trucks: Math.max(0, am.completedByType.Truck - prevFixedByType.Truck),
-        emergency: Math.max(0, am.completedByType.Emergency - prevFixedByType.Emergency),
+        cars: Math.max(0, am.completedByType.Car - prevAdaptiveByType.Car),
+        motorcycles: Math.max(0, am.completedByType.Motorcycle - prevAdaptiveByType.Motorcycle),
+        buses: Math.max(0, am.completedByType.Bus - prevAdaptiveByType.Bus),
+        trucks: Math.max(0, am.completedByType.Truck - prevAdaptiveByType.Truck),
+        emergency: Math.max(0, am.completedByType.Emergency - prevAdaptiveByType.Emergency),
         fixedCompleted: fDone,
         adaptiveCompleted: aDone,
         fixedHourlyRate: Math.round(fDone * (3600 / spanSec)),
@@ -703,7 +703,7 @@ export function runAndRecordAnalyticsSession(rawConfig: AnalyticsRunConfig): Sto
       });
       prevFixedDone = fm.completedVehicles;
       prevAdaptiveDone = am.completedVehicles;
-      prevFixedByType = { ...am.completedByType };
+      prevAdaptiveByType = { ...am.completedByType };
       prevBucketSec = tSec;
     }
   }

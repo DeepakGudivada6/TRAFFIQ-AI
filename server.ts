@@ -228,6 +228,13 @@ function buildOverview(): OverviewPayload {
 
   const openAlerts = alerts.filter((a) => a.status !== 'Resolved').length;
 
+  const waitChanges = analyticsSessions
+    .map((s) => s.comparison.find((m) => m.id === 'avg_vehicle_wait')?.pctChange)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const adaptiveDelayReductionPct = waitChanges.length
+    ? Number((waitChanges.reduce((a, b) => a + b, 0) / waitChanges.length).toFixed(1))
+    : 0;
+
   return {
     dataSource: 'SIMULATED_DEMO',
     generatedAt: new Date().toISOString(),
@@ -239,7 +246,7 @@ function buildOverview(): OverviewPayload {
       avgDensityPercent: avgDensity,
       activeAlertsCount: openAlerts,
       congestionStatus: deriveCongestion(avgDensity),
-      adaptiveDelayReductionPct: 29,
+      adaptiveDelayReductionPct,
     },
     breakdown,
     hourlyFlow: INITIAL_HOURLY_FLOW,
@@ -250,7 +257,14 @@ function buildOverview(): OverviewPayload {
 }
 
 function escapeCsvCell(val: string | number): string {
-  const str = String(val);
+  let str = String(val);
+  if (
+    typeof val !== 'number' &&
+    /^[=+\-@\t\r]/.test(str) &&
+    !/^[+-]?\d+(\.\d+)?%?$/.test(str)
+  ) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

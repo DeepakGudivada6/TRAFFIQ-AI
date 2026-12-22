@@ -9,5 +9,5 @@ export const MEDIA_ASSETS: Record<CameraFeed['imageKey'], string> = {
   daylight_amaravati: '/src/assets/images/cam_daylight_amaravati_1797928446523.jpg',
 };
 
-export const INTRO_FALLBACK_IMAGE = '/src/assets/images/intro_daylight_drone_fallback_1797928446578.jpg';
+export const INTRO_FALLBACK_IMAGE = '/src/assets/images/intro_evening_clean_aerial_1797941669092.jpg';
 export const INTRO_VIDEO_PATH = '/videos/city-traffic-intro.mp4';

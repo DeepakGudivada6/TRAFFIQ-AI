@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Download, FileJson, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import type { CameraFeed, ViolationRecord } from '../types/traffic';
-import type { StoredSimulationSession } from '../types/analytics';
-import { fetchAnalyticsSessions, type AnalyticsSessionsResponse } from '../services/api';
+import { useTrafficSimulation } from '../context/TrafficSimulationContext';
 import { downloadSessionCsv, generateSimulationPdfReport } from '../utils/pdfReport';
 
 interface ReportsPageProps {
@@ -14,32 +13,15 @@ interface ReportsPageProps {
 type ReportSection = 'comparison' | 'timeseries' | 'intersections' | 'violations';
 
 export function ReportsPage({ cameras, violations, onNotify }: ReportsPageProps) {
-  const [sessions, setSessions] = useState<StoredSimulationSession[]>([]);
-  const [emergencySummary, setEmergencySummary] =
-    useState<AnalyticsSessionsResponse['emergencySummary'] | null>(null);
-  const [selectedSessionId, setSelectedSessionId] = useState<string>('');
+  const {
+    sessions,
+    emergencySummary,
+    selectedSessionId,
+    setSelectedSessionId,
+    analyticsLoading: loading,
+    analyticsError,
+  } = useTrafficSimulation();
   const [reportSection, setReportSection] = useState<ReportSection>('comparison');
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    fetchAnalyticsSessions()
-      .then((res) => {
-        if (!active) return;
-        setSessions(res.sessions);
-        setEmergencySummary(res.emergencySummary);
-        if (res.sessions.length > 0) setSelectedSessionId(res.sessions[0].sessionId);
-      })
-      .catch(() => {
-        onNotify('Could not load stored simulation sessions from server.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [onNotify]);
 
   const session =
     sessions.find((s) => s.sessionId === selectedSessionId) ?? sessions[0] ?? null;
@@ -147,6 +129,16 @@ export function ReportsPage({ cameras, violations, onNotify }: ReportsPageProps)
         </div>
       </div>
 
+      {analyticsError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800"
+        >
+          <span className="font-semibold">Unable to load stored simulation sessions:</span>{' '}
+          {analyticsError}. Synthetic violation exports remain available below.
+        </div>
+      )}
+
       {/* Stored Session Selector */}
       <div className="panel-surface flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
         <div className="flex flex-1 flex-wrap items-center gap-3">
@@ -242,6 +234,13 @@ export function ReportsPage({ cameras, violations, onNotify }: ReportsPageProps)
         </div>
 
         <div className="overflow-x-auto">
+          {reportSection !== 'violations' && !session && (
+            <div className="px-5 py-10 text-center text-xs text-slate-500">
+              {loading
+                ? 'Loading stored simulation sessions...'
+                : 'No stored simulation session available yet. Run a session from Traffic Analytics to generate comparison reports.'}
+            </div>
+          )}
           {reportSection === 'comparison' && session && (
             <table className="w-full min-w-[640px] border-collapse text-left text-xs">
               <thead>

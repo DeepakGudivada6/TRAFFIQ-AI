@@ -64,7 +64,7 @@ export function fetchOverview(): Promise<OverviewPayload> {
         avgDensityPercent: avgDensity,
         activeAlertsCount: INITIAL_ALERTS.filter((a) => a.status !== 'Resolved').length,
         congestionStatus: avgDensity >= 80 ? 'Congested' : avgDensity >= 60 ? 'Heavy' : avgDensity >= 45 ? 'Moderate' : 'Smooth',
-        adaptiveDelayReductionPct: 29,
+        adaptiveDelayReductionPct: 0,
       },
       breakdown: active.reduce(
         (acc, c) => ({

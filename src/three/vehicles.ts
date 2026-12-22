@@ -93,9 +93,46 @@ function makeWheel(x: number, y: number, z: number, small = false): THREE.Group 
 
 const CAR_COLORS = [0xe2e8f0, 0x94a3b8, 0x334155, 0x0ea5e9, 0x14b8a6, 0xb91c1c, 0xf59e0b];
 
+const CAR_PAINT_MATS = CAR_COLORS.map(
+  (color) =>
+    new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.34,
+      metalness: 0.45,
+    }),
+);
+
+const BIKE_PAINT_MATS = [
+  new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.5 }),
+  new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.42, metalness: 0.5 }),
+];
+
+const BOX_GEO_CACHE = new Map<string, THREE.BoxGeometry>();
+function boxGeo(w: number, h: number, d: number): THREE.BoxGeometry {
+  const key = `${w}_${h}_${d}`;
+  let geo = BOX_GEO_CACHE.get(key);
+  if (!geo) {
+    geo = new THREE.BoxGeometry(w, h, d);
+    BOX_GEO_CACHE.set(key, geo);
+  }
+  return geo;
+}
+
+const SPHERE_GEO_CACHE = new Map<string, THREE.SphereGeometry>();
+function sphereGeo(r: number, wSeg: number, hSeg: number): THREE.SphereGeometry {
+  const key = `${r}_${wSeg}_${hSeg}`;
+  let geo = SPHERE_GEO_CACHE.get(key);
+  if (!geo) {
+    geo = new THREE.SphereGeometry(r, wSeg, hSeg);
+    SPHERE_GEO_CACHE.set(key, geo);
+  }
+  return geo;
+}
+
 /**
  * Builds composite 3-12 part Indian vehicles pivoted at bottom-center (y = 0)
- * facing +Z in local coordinates.
+ * facing +Z in local coordinates. Uses shared cached geometries and materials
+ * to avoid GPU memory leaks during long simulation runs.
  */
 export function buildVehicleMesh(
   kind: VehicleClass,
@@ -106,44 +143,40 @@ export function buildVehicleMesh(
   group.name = `vehicle_${kind.toLowerCase()}_${variantIndex}`;
 
   if (kind === 'Car') {
-    const paint = new THREE.MeshStandardMaterial({
-      color: CAR_COLORS[variantIndex % CAR_COLORS.length],
-      roughness: 0.34,
-      metalness: 0.45,
-    });
+    const paint = CAR_PAINT_MATS[variantIndex % CAR_PAINT_MATS.length];
 
     // Lower chassis
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.62, 4.05), paint);
+    const body = new THREE.Mesh(boxGeo(1.76, 0.62, 4.05), paint);
     body.position.set(0, 0.62, 0);
     body.castShadow = true;
     body.receiveShadow = true;
     group.add(body);
 
     // Upper cabin
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.56, 2.05), paint);
+    const cabin = new THREE.Mesh(boxGeo(1.5, 0.56, 2.05), paint);
     cabin.position.set(0, 1.16, -0.18);
     cabin.castShadow = true;
     group.add(cabin);
 
     // Tinted glass wrap
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.42, 1.88), SHARED_MATERIALS.glass);
+    const glass = new THREE.Mesh(boxGeo(1.54, 0.42, 1.88), SHARED_MATERIALS.glass);
     glass.position.set(0, 1.14, -0.18);
     group.add(glass);
 
     // Front grille & bumper trim
-    const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.22, 0.16), SHARED_MATERIALS.trim);
+    const bumper = new THREE.Mesh(boxGeo(1.8, 0.22, 0.16), SHARED_MATERIALS.trim);
     bumper.position.set(0, 0.42, 2.0);
     group.add(bumper);
 
     // Headlights (+Z front)
-    const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.08), SHARED_MATERIALS.headlight);
+    const hlL = new THREE.Mesh(boxGeo(0.32, 0.14, 0.08), SHARED_MATERIALS.headlight);
     hlL.position.set(-0.6, 0.68, 2.02);
     const hlR = hlL.clone();
     hlR.position.x = 0.6;
     group.add(hlL, hlR);
 
     // Taillights (-Z rear)
-    const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.08), SHARED_MATERIALS.taillight);
+    const tlL = new THREE.Mesh(boxGeo(0.34, 0.14, 0.08), SHARED_MATERIALS.taillight);
     tlL.position.set(-0.6, 0.68, -2.02);
     tlL.name = 'taillight';
     const tlR = tlL.clone();
@@ -163,32 +196,32 @@ export function buildVehicleMesh(
 
   if (kind === 'Auto-Rickshaw') {
     // Classic Indian green-and-yellow three-wheeler
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.68, 2.42), SHARED_MATERIALS.autoGreen);
+    const base = new THREE.Mesh(boxGeo(1.32, 0.68, 2.42), SHARED_MATERIALS.autoGreen);
     base.position.set(0, 0.56, 0);
     base.castShadow = true;
     group.add(base);
 
     // Curved yellow canopy
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.72, 1.92), SHARED_MATERIALS.autoYellow);
+    const canopy = new THREE.Mesh(boxGeo(1.28, 0.72, 1.92), SHARED_MATERIALS.autoYellow);
     canopy.position.set(0, 1.22, -0.18);
     canopy.castShadow = true;
     group.add(canopy);
 
     // Open passenger windshield frame
     const windshield = new THREE.Mesh(
-      new THREE.BoxGeometry(1.16, 0.5, 0.12),
+      boxGeo(1.16, 0.5, 0.12),
       SHARED_MATERIALS.glass,
     );
     windshield.position.set(0, 1.18, 0.8);
     group.add(windshield);
 
     // Front single headlight
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.1), SHARED_MATERIALS.headlight);
+    const hl = new THREE.Mesh(boxGeo(0.24, 0.18, 0.1), SHARED_MATERIALS.headlight);
     hl.position.set(0, 0.62, 1.22);
     group.add(hl);
 
     // Taillights
-    const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.08), SHARED_MATERIALS.taillight);
+    const tlL = new THREE.Mesh(boxGeo(0.18, 0.12, 0.08), SHARED_MATERIALS.taillight);
     tlL.position.set(-0.46, 0.52, -1.22);
     tlL.name = 'taillight';
     const tlR = tlL.clone();
@@ -206,37 +239,33 @@ export function buildVehicleMesh(
   }
 
   if (kind === 'Motorcycle') {
-    const bikePaint = new THREE.MeshStandardMaterial({
-      color: variantIndex % 2 === 0 ? 0x1e293b : 0xb91c1c,
-      roughness: 0.42,
-      metalness: 0.5,
-    });
+    const bikePaint = BIKE_PAINT_MATS[variantIndex % BIKE_PAINT_MATS.length];
 
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 1.48), bikePaint);
+    const chassis = new THREE.Mesh(boxGeo(0.32, 0.42, 1.48), bikePaint);
     chassis.position.set(0, 0.58, 0);
     chassis.castShadow = true;
     group.add(chassis);
 
-    const handlebar = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.08, 0.1), SHARED_MATERIALS.trim);
+    const handlebar = new THREE.Mesh(boxGeo(0.72, 0.08, 0.1), SHARED_MATERIALS.trim);
     handlebar.position.set(0, 0.96, 0.52);
     group.add(handlebar);
 
     const riderTorso = new THREE.Mesh(
-      new THREE.BoxGeometry(0.38, 0.58, 0.34),
+      boxGeo(0.38, 0.58, 0.34),
       SHARED_MATERIALS.riderJacket,
     );
     riderTorso.position.set(0, 1.06, -0.05);
     riderTorso.castShadow = true;
     group.add(riderTorso);
 
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), SHARED_MATERIALS.helmet);
+    const helmet = new THREE.Mesh(sphereGeo(0.18, 10, 10), SHARED_MATERIALS.helmet);
     helmet.position.set(0, 1.5, -0.02);
     helmet.castShadow = true;
     group.add(helmet);
 
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.08), SHARED_MATERIALS.headlight);
+    const hl = new THREE.Mesh(boxGeo(0.16, 0.12, 0.08), SHARED_MATERIALS.headlight);
     hl.position.set(0, 0.78, 0.76);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.08), SHARED_MATERIALS.taillight);
+    const tl = new THREE.Mesh(boxGeo(0.14, 0.08, 0.08), SHARED_MATERIALS.taillight);
     tl.position.set(0, 0.72, -0.76);
     tl.name = 'taillight';
     group.add(hl, tl);
@@ -248,34 +277,34 @@ export function buildVehicleMesh(
   if (kind === 'Bus') {
     const stripeMat = variantIndex % 2 === 0 ? SHARED_MATERIALS.busBlue : SHARED_MATERIALS.busGreen;
 
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.35, 8.6), SHARED_MATERIALS.busWhite);
+    const hull = new THREE.Mesh(boxGeo(2.45, 2.35, 8.6), SHARED_MATERIALS.busWhite);
     hull.position.set(0, 1.62, 0);
     hull.castShadow = true;
     hull.receiveShadow = true;
     group.add(hull);
 
     // Lower color band (APSRTC / municipal inspired)
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.78, 8.62), stripeMat);
+    const skirt = new THREE.Mesh(boxGeo(2.5, 0.78, 8.62), stripeMat);
     skirt.position.set(0, 0.92, 0);
     group.add(skirt);
 
     // Side & front window band
-    const winBand = new THREE.Mesh(new THREE.BoxGeometry(2.49, 0.85, 8.1), SHARED_MATERIALS.glass);
+    const winBand = new THREE.Mesh(boxGeo(2.49, 0.85, 8.1), SHARED_MATERIALS.glass);
     winBand.position.set(0, 1.98, 0.16);
     group.add(winBand);
 
     // Roof AC unit
-    const ac = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.34, 2.4), SHARED_MATERIALS.trim);
+    const ac = new THREE.Mesh(boxGeo(1.4, 0.34, 2.4), SHARED_MATERIALS.trim);
     ac.position.set(0, 2.94, -0.4);
     group.add(ac);
 
-    const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.1), SHARED_MATERIALS.headlight);
+    const hlL = new THREE.Mesh(boxGeo(0.36, 0.2, 0.1), SHARED_MATERIALS.headlight);
     hlL.position.set(-0.84, 0.78, 4.32);
     const hlR = hlL.clone();
     hlR.position.x = 0.84;
     group.add(hlL, hlR);
 
-    const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.1), SHARED_MATERIALS.taillight);
+    const tlL = new THREE.Mesh(boxGeo(0.36, 0.22, 0.1), SHARED_MATERIALS.taillight);
     tlL.position.set(-0.88, 0.82, -4.32);
     tlL.name = 'taillight';
     const tlR = tlL.clone();
@@ -293,28 +322,28 @@ export function buildVehicleMesh(
   }
 
   if (kind === 'Truck') {
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.9, 2.1), SHARED_MATERIALS.truckCab);
+    const cab = new THREE.Mesh(boxGeo(2.2, 1.9, 2.1), SHARED_MATERIALS.truckCab);
     cab.position.set(0, 1.38, 2.2);
     cab.castShadow = true;
     group.add(cab);
 
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.72, 0.1), SHARED_MATERIALS.glass);
+    const windshield = new THREE.Mesh(boxGeo(1.96, 0.72, 0.1), SHARED_MATERIALS.glass);
     windshield.position.set(0, 1.72, 3.26);
     group.add(windshield);
 
-    const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.38, 2.45, 5.2), SHARED_MATERIALS.truckCargo);
+    const cargo = new THREE.Mesh(boxGeo(2.38, 2.45, 5.2), SHARED_MATERIALS.truckCargo);
     cargo.position.set(0, 1.75, -1.55);
     cargo.castShadow = true;
     cargo.receiveShadow = true;
     group.add(cargo);
 
-    const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.1), SHARED_MATERIALS.headlight);
+    const hlL = new THREE.Mesh(boxGeo(0.32, 0.18, 0.1), SHARED_MATERIALS.headlight);
     hlL.position.set(-0.76, 0.72, 3.26);
     const hlR = hlL.clone();
     hlR.position.x = 0.76;
     group.add(hlL, hlR);
 
-    const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.18, 0.1), SHARED_MATERIALS.taillight);
+    const tlL = new THREE.Mesh(boxGeo(0.3, 0.18, 0.1), SHARED_MATERIALS.taillight);
     tlL.position.set(-0.86, 0.7, -4.16);
     tlL.name = 'taillight';
     const tlR = tlL.clone();
@@ -350,14 +379,14 @@ export function buildVehicleMesh(
   const bodyW = isFire ? 2.26 : isPolice ? 1.88 : 2.08;
   const bodyL = isFire ? 5.6 : isPolice ? 4.4 : 5.1;
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyL), bodyMat);
+  const body = new THREE.Mesh(boxGeo(bodyW, bodyH, bodyL), bodyMat);
   body.position.set(0, 0.4 + bodyH * 0.5, -0.05);
   body.castShadow = true;
   group.add(body);
 
   if (isPolice) {
     const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(bodyW * 0.92, 0.56, 2.2),
+      boxGeo(bodyW * 0.92, 0.56, 2.2),
       SHARED_MATERIALS.ambulanceWhite,
     );
     roof.position.set(0, 1.56, -0.15);
@@ -366,25 +395,25 @@ export function buildVehicleMesh(
   }
 
   const stripe = new THREE.Mesh(
-    new THREE.BoxGeometry(bodyW + 0.04, 0.24, bodyL + 0.02),
+    boxGeo(bodyW + 0.04, 0.24, bodyL + 0.02),
     stripeMat,
   );
   stripe.position.set(0, 0.96, -0.05);
   group.add(stripe);
 
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.65, 0.12), SHARED_MATERIALS.glass);
+  const windshield = new THREE.Mesh(boxGeo(1.86, 0.65, 0.12), SHARED_MATERIALS.glass);
   windshield.position.set(0, 1.62, 2.46);
   group.add(windshield);
 
-  const lightbarL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.22), SHARED_MATERIALS.beaconRed);
+  const lightbarL = new THREE.Mesh(boxGeo(0.42, 0.16, 0.22), SHARED_MATERIALS.beaconRed);
   lightbarL.position.set(-0.42, 2.34, 1.5);
   lightbarL.name = 'beacon_red';
-  const lightbarR = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.22), SHARED_MATERIALS.beaconBlue);
+  const lightbarR = new THREE.Mesh(boxGeo(0.42, 0.16, 0.22), SHARED_MATERIALS.beaconBlue);
   lightbarR.position.set(0.42, 2.34, 1.5);
   lightbarR.name = 'beacon_blue';
   group.add(lightbarL, lightbarR);
 
-  const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.1), SHARED_MATERIALS.headlight);
+  const hlL = new THREE.Mesh(boxGeo(0.32, 0.16, 0.1), SHARED_MATERIALS.headlight);
   hlL.position.set(-0.7, 0.72, 2.46);
   const hlR = hlL.clone();
   hlR.position.x = 0.7;

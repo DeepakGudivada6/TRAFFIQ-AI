@@ -17,6 +17,7 @@ import {
   TrafficNetworkSceneController,
   type NetworkCameraPreset,
   type NetworkLightingMood,
+  type NetworkRenderQuality,
 } from '../three/TrafficNetworkScene';
 import {
   BLOCKABLE_LANES,
@@ -33,100 +34,21 @@ import {
   type TrafficVolumeLevel,
 } from '../simulation/trafficEngine';
 import type { LaneIndex } from '../simulation/network';
-import type { ApproachMetrics } from '../simulation/signalControllers';
 import { INTRO_FALLBACK_IMAGE } from '../data/mediaAssets';
+import { useTrafficSimulation } from '../context/TrafficSimulationContext';
 import type { CvToSimPayload } from '../types/cv';
 import type { EmergencyCategory } from '../types/traffic';
 import { detectWebGLSupport, signalColorClass } from '../utils/formatters';
 
 interface Simulation3DPageProps {
   defaultSpeedMultiplier?: number;
+  renderQuality?: NetworkRenderQuality;
+  onChangeRenderQuality?: (mode: NetworkRenderQuality) => void;
   onNotify: (msg: string, tone?: 'info' | 'success') => void;
   onOpenComparison?: () => void;
   cvImport?: CvToSimPayload | null;
   onClearCvImport?: () => void;
 }
-
-const emptyApproach = (approach: 'N' | 'S' | 'E' | 'W'): ApproachMetrics => ({
-  approach,
-  roadId: '',
-  queueLength: 0,
-  totalVehicles: 0,
-  arrivalRatePerMin: 0,
-  avgWaitSec: 0,
-  maxWaitSec: 0,
-  density: 0,
-  pedestrianWaiting: 0,
-  currentPhase: 'RED',
-  timeSinceLastGreenSec: 0,
-  downstreamLinkDensity: 0,
-});
-
-const INITIAL_INT = (id: 'INT_A' | 'INT_B', name: string) => ({
-  id,
-  name,
-  phaseState: id === 'INT_A' ? ('NS_GREEN' as const) : ('EW_GREEN' as const),
-  phaseElapsedSec: 0,
-  phaseRemainingSec: 10,
-  nsPhase: id === 'INT_A' ? ('GREEN' as const) : ('RED' as const),
-  ewPhase: id === 'INT_A' ? ('RED' as const) : ('GREEN' as const),
-  pedestrianSignal: 'DONT_WALK' as PedestrianSignal,
-  nsQueue: 0,
-  ewQueue: 0,
-  waitingPedestrians: 0,
-  crossingPedestrians: 0,
-  pedWaitingBySide: { N: 0, S: 0, E: 0, W: 0 },
-  pedRequestActive: false,
-  emergencyPriorityAxis: null as 'NS' | 'EW' | null,
-  inBoxVehicles: 0,
-  safetyHoldActive: false,
-  approachMetrics: {
-    N: emptyApproach('N'),
-    S: emptyApproach('S'),
-    E: emptyApproach('E'),
-    W: emptyApproach('W'),
-  },
-  latestDecision: null,
-  decisionLog: [],
-});
-
-const DEFAULT_METRICS: TrafficMetricsSnapshot = {
-  simTimeSec: 0,
-  tickCount: 0,
-  seed: DEFAULT_SIM_CONFIG.seed,
-  signalMode: DEFAULT_SIM_CONFIG.signalMode,
-  controllerLabel: 'Adaptive Demand-Weighted',
-  runState: 'running',
-  activeVehicles: 0,
-  queuedVehicles: 0,
-  pendingEntryVehicles: 0,
-  completedVehicles: 0,
-  completedByType: { Car: 0, Motorcycle: 0, Bus: 0, Truck: 0, Emergency: 0 },
-  throughputPerHour: 0,
-  connectedLinkActive: 0,
-  connectedLinkTripsCompleted: 0,
-  totalWaitSec: 0,
-  avgWaitSec: 0,
-  waitingPedestrians: 0,
-  crossingPedestrians: 0,
-  completedPedestrians: 0,
-  totalPedWaitSec: 0,
-  avgPedWaitSec: 0,
-  phaseTransitionCount: 0,
-  activeEmergencyCount: 0,
-  activeScenarioId: 'normal',
-  blockedLanes: [],
-  eventLog: [],
-  countsByType: { Car: 0, Motorcycle: 0, Bus: 0, Truck: 0, Emergency: 0 },
-  intersections: {
-    INT_A: INITIAL_INT('INT_A', 'Benz Circle (INT-A)'),
-    INT_B: INITIAL_INT('INT_B', 'MG Road Link (INT-B)'),
-  },
-  safetyOk: true,
-  safetyIssueCount: 0,
-  emergencyPriorityPaused: false,
-  emergencyRequests: [],
-};
 
 function pedColorClass(sig: PedestrianSignal): string {
   if (sig === 'WALK') return 'text-emerald-700';
@@ -175,35 +97,57 @@ type DockTab = 'controls' | 'scenarios' | 'logic' | 'events' | 'data';
 
 export function Simulation3DPage({
   defaultSpeedMultiplier = 1,
+  renderQuality = 'standard',
+  onChangeRenderQuality,
   onNotify,
   onOpenComparison,
   cvImport = null,
   onClearCvImport,
 }: Simulation3DPageProps) {
+  const sim = useTrafficSimulation();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<TrafficNetworkSceneController | null>(null);
 
-  const [metrics, setMetrics] = useState<TrafficMetricsSnapshot>(DEFAULT_METRICS);
-  const [vehicleRows, setVehicleRows] = useState<VehicleRow[]>([]);
-  const [runState, setRunState] = useState<'running' | 'paused'>('running');
-  const [signalMode, setSignalMode] = useState<SignalControlMode>(DEFAULT_SIM_CONFIG.signalMode);
-  const [volumeLevel, setVolumeLevel] = useState<TrafficVolumeLevel>('medium');
-  const [speed, setSpeed] = useState(Math.min(4, Math.max(0.5, defaultSpeedMultiplier)));
-  const [density, setDensity] = useState(DEFAULT_SIM_CONFIG.densityMultiplier);
-  const [vehRate, setVehRate] = useState(DEFAULT_SIM_CONFIG.vehicleArrivalRatePerMin);
-  const [pedRate, setPedRate] = useState(DEFAULT_SIM_CONFIG.pedestrianArrivalRatePerMin);
-  const [minGreen, setMinGreen] = useState(DEFAULT_SIM_CONFIG.minGreenSec);
-  const [maxGreen, setMaxGreen] = useState(DEFAULT_SIM_CONFIG.maxGreenSec);
-  const [seedInput, setSeedInput] = useState(String(DEFAULT_SIM_CONFIG.seed));
+  const metrics = sim.metrics;
+  const runState = sim.runState;
+  const signalMode = sim.signalMode;
+  const volumeLevel = sim.volumeLevel;
+  const speed = sim.speed;
+  const density = sim.density;
+  const vehRate = sim.vehRate;
+  const pedRate = sim.pedRate;
+  const minGreen = sim.minGreen;
+  const maxGreen = sim.maxGreen;
+  const selectedInt = sim.selectedIntersection;
+  const setSelectedInt = sim.setSelectedIntersection;
+
+  const [vehicleRows, setVehicleRows] = useState<VehicleRow[]>(() =>
+    sim.vehicles.slice(0, 28).map((v) => ({
+      id: v.id,
+      type: v.type,
+      road: v.currentRoad,
+      lane: v.currentLane + 1,
+      speedKmh: (v.speed * 3.6).toFixed(0),
+      turn: v.turnIntent,
+      destination: v.destination,
+      waitSec: v.waitingTime.toFixed(1),
+      state: v.state,
+    })),
+  );
+  const [seedInput, setSeedInput] = useState(String(sim.seed));
   const [preset, setPreset] = useState<NetworkCameraPreset>('corridor');
   const [lighting, setLighting] = useState<NetworkLightingMood>('daylight');
+  const [localQuality, setLocalQuality] = useState<NetworkRenderQuality>(renderQuality);
   const [dockOpen, setDockOpen] = useState(true);
   const [dockTab, setDockTab] = useState<DockTab>('controls');
-  const [selectedInt, setSelectedInt] = useState<'INT_A' | 'INT_B'>('INT_A');
   const [benchmark, setBenchmark] = useState<ControllerBenchmarkResult | null>(null);
   const [eventFilter, setEventFilter] = useState<'all' | SimEventCategory>('all');
   const [emergencyCategory, setEmergencyCategory] = useState<EmergencyCategory>('Ambulance');
   const [webglAvailable, setWebglAvailable] = useState(true);
+
+  useEffect(() => {
+    setSeedInput(String(sim.seed));
+  }, [sim.seed]);
 
   useEffect(() => {
     if (!detectWebGLSupport() || !mountRef.current) {
@@ -211,21 +155,13 @@ export function Simulation3DPage({
       return;
     }
 
+    // Tell shared context the 3D scene now drives engine.advanceFrame(dt)
+    sim.setSceneAttached(true);
     const controller = new TrafficNetworkSceneController(
       mountRef.current,
-      {
-        signalMode: DEFAULT_SIM_CONFIG.signalMode,
-        speedMultiplier: Math.min(4, Math.max(0.5, defaultSpeedMultiplier)),
-        densityMultiplier: cvImport?.densityMultiplier ?? DEFAULT_SIM_CONFIG.densityMultiplier,
-        vehicleArrivalRatePerMin:
-          cvImport?.vehicleArrivalRatePerMin ?? DEFAULT_SIM_CONFIG.vehicleArrivalRatePerMin,
-        pedestrianArrivalRatePerMin: DEFAULT_SIM_CONFIG.pedestrianArrivalRatePerMin,
-        minGreenSec: DEFAULT_SIM_CONFIG.minGreenSec,
-        maxGreenSec: DEFAULT_SIM_CONFIG.maxGreenSec,
-        seed: DEFAULT_SIM_CONFIG.seed,
-      },
+      {},
       (nextMetrics: TrafficMetricsSnapshot, vehicles: SimVehicleEntity[]) => {
-        setMetrics(nextMetrics);
+        sim.pushSnapshot(nextMetrics, vehicles);
         setVehicleRows(
           vehicles.slice(0, 28).map((v) => ({
             id: v.id,
@@ -240,6 +176,8 @@ export function Simulation3DPage({
           })),
         );
       },
+      sim.engine,
+      localQuality,
     );
     controllerRef.current = controller;
 
@@ -255,30 +193,32 @@ export function Simulation3DPage({
       window.removeEventListener('keydown', onKey);
       controller.dispose();
       controllerRef.current = null;
+      sim.setSceneAttached(false);
     };
-  }, [defaultSpeedMultiplier]);
+    // Attach once per mount to the persistent shared engine
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    setLocalQuality(renderQuality);
+    controllerRef.current?.setRenderQuality(renderQuality);
+  }, [renderQuality]);
 
   useEffect(() => {
     if (!cvImport) return;
-    setVehRate(cvImport.vehicleArrivalRatePerMin);
-    setDensity(cvImport.densityMultiplier);
-    setVolumeLevel('custom');
-    controllerRef.current?.updateConfig({
+    sim.updateConfig({
       vehicleArrivalRatePerMin: cvImport.vehicleArrivalRatePerMin,
       densityMultiplier: cvImport.densityMultiplier,
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cvImport]);
 
   const handleToggleRun = () => {
-    const next = runState === 'running' ? 'paused' : 'running';
-    setRunState(next);
-    if (next === 'paused') controllerRef.current?.pause();
-    else controllerRef.current?.resume();
+    sim.toggleRun();
   };
 
   const handleSignalMode = (mode: SignalControlMode) => {
-    setSignalMode(mode);
-    controllerRef.current?.setSignalMode(mode);
+    sim.setSignalMode(mode);
     onNotify(
       mode === 'adaptive'
         ? 'Switched to Adaptive Demand-Weighted signal control.'
@@ -288,17 +228,14 @@ export function Simulation3DPage({
   };
 
   const handleVolumePreset = (level: TrafficVolumeLevel) => {
-    setVolumeLevel(level);
+    sim.applyVolumePreset(level);
     if (level === 'custom') return;
-    controllerRef.current?.applyVolumePreset(level);
     const nextCfg =
       level === 'low'
         ? { rate: 5, dens: 0.7 }
         : level === 'medium'
           ? { rate: 9, dens: 1.0 }
           : { rate: 15, dens: 1.35 };
-    setVehRate(nextCfg.rate);
-    setDensity(nextCfg.dens);
     onNotify(
       `Traffic volume set to ${level.toUpperCase()} (${nextCfg.rate} veh/min/approach).`,
       'info',
@@ -308,30 +245,24 @@ export function Simulation3DPage({
   const handleScenarioPreset = (scenarioId: SimScenarioId) => {
     const def = SIM_SCENARIO_PRESETS.find((s) => s.id === scenarioId);
     if (!def) return;
-    controllerRef.current?.applyScenarioPreset(scenarioId);
-    setVehRate(def.vehicleArrivalRatePerMin);
-    setPedRate(def.pedestrianArrivalRatePerMin);
-    setDensity(def.densityMultiplier);
-    setVolumeLevel('custom');
+    sim.applyScenarioPreset(scenarioId);
     onNotify(`Scenario applied: ${def.label}.`, 'success');
   };
 
   const handleToggleLaneBlock = (roadId: string, lane: LaneIndex, label: string) => {
-    const ctrl = controllerRef.current;
-    if (!ctrl) return;
     const key = `${roadId}:${lane}`;
     const isBlocked = metrics.blockedLanes.some((b) => b.key === key);
     if (isBlocked) {
-      ctrl.reopenLane(roadId, lane);
+      sim.reopenLane(roadId, lane);
       onNotify(`Reopened ${label}.`, 'info');
     } else {
-      ctrl.blockLane(roadId, lane, 'Incident / maintenance');
+      sim.blockLane(roadId, lane, 'Incident / maintenance');
       onNotify(`Blocked ${label} — upstream vehicles merging or queueing.`, 'info');
     }
   };
 
   const handleTriggerPed = (intId: 'INT_A' | 'INT_B') => {
-    const added = controllerRef.current?.triggerPedestrianRequest(intId, undefined, 4) ?? 0;
+    const added = sim.triggerPedestrianRequest(intId, undefined, 4);
     onNotify(
       `Added ${added} pedestrians & queued safe crossing request at ${intId}.`,
       'info',
@@ -342,7 +273,7 @@ export function Simulation3DPage({
     originRoadId: 'A_W_IN' | 'B_E_IN' | 'A_N_IN' | 'B_N_IN',
     label: string,
   ) => {
-    const unit = controllerRef.current?.dispatchEmergencyVehicle(originRoadId, {
+    const unit = sim.dispatchEmergencyVehicle(originRoadId, {
       category: emergencyCategory,
     });
     if (unit) {
@@ -360,7 +291,7 @@ export function Simulation3DPage({
   };
 
   const handleEndEmergencies = () => {
-    controllerRef.current?.endEmergencyVehicle();
+    sim.endEmergencyVehicle();
     onNotify('Active simulated emergency event ended; signals returning to normal demand.', 'info');
   };
 
@@ -368,13 +299,12 @@ export function Simulation3DPage({
     const parsedSeed = Number.parseInt(seedInput, 10);
     const seed = Number.isFinite(parsedSeed) && parsedSeed > 0 ? parsedSeed : DEFAULT_SIM_CONFIG.seed;
     setSeedInput(String(seed));
-    controllerRef.current?.updateConfig({
+    sim.updateConfig({
       signalMode,
       minGreenSec: minGreen,
       maxGreenSec: maxGreen,
     });
-    controllerRef.current?.reset(seed);
-    setRunState('running');
+    sim.reset(seed);
     onNotify(
       `Simulation reset (${signalMode === 'adaptive' ? 'Adaptive' : 'Fixed-Time'}, seed ${seed}).`,
       'success',
@@ -408,45 +338,49 @@ export function Simulation3DPage({
   };
 
   const handleSpeed = (val: number) => {
-    setSpeed(val);
-    controllerRef.current?.updateConfig({ speedMultiplier: val });
+    sim.setSpeed(val);
   };
 
   const handleDensity = (val: number) => {
-    setDensity(val);
-    setVolumeLevel('custom');
-    controllerRef.current?.updateConfig({ densityMultiplier: val });
+    sim.setDensity(val);
   };
 
   const handleVehRate = (val: number) => {
-    setVehRate(val);
-    setVolumeLevel('custom');
-    controllerRef.current?.updateConfig({ vehicleArrivalRatePerMin: val });
+    sim.updateConfig({ vehicleArrivalRatePerMin: val });
   };
 
   const handlePedRate = (val: number) => {
-    setPedRate(val);
-    controllerRef.current?.updateConfig({ pedestrianArrivalRatePerMin: val });
+    sim.updateConfig({ pedestrianArrivalRatePerMin: val });
   };
 
   const handleMinGreen = (val: number) => {
     const nextMin = val;
     const nextMax = Math.max(nextMin + 4, maxGreen);
-    setMinGreen(nextMin);
-    setMaxGreen(nextMax);
-    controllerRef.current?.updateConfig({ minGreenSec: nextMin, maxGreenSec: nextMax });
+    sim.updateConfig({ minGreenSec: nextMin, maxGreenSec: nextMax });
   };
 
   const handleMaxGreen = (val: number) => {
     const nextMax = Math.max(minGreen + 4, val);
-    setMaxGreen(nextMax);
-    controllerRef.current?.updateConfig({ maxGreenSec: nextMax });
+    sim.updateConfig({ maxGreenSec: nextMax });
   };
 
   const toggleLighting = () => {
     const next: NetworkLightingMood = lighting === 'daylight' ? 'dusk' : 'daylight';
     setLighting(next);
     controllerRef.current?.setLightingMood(next);
+  };
+
+  const toggleRenderQuality = () => {
+    const next: NetworkRenderQuality = localQuality === 'standard' ? 'eco' : 'standard';
+    setLocalQuality(next);
+    onChangeRenderQuality?.(next);
+    controllerRef.current?.setRenderQuality(next);
+    onNotify(
+      next === 'eco'
+        ? '3D Eco Mode enabled (lower resolution scaling & shadows off for smoother Windows laptop performance).'
+        : '3D Standard Quality restored (shadows & high-DPI rendering enabled).',
+      'info',
+    );
   };
 
   const intA = metrics.intersections.INT_A;
@@ -758,19 +692,33 @@ export function Simulation3DPage({
                 ))}
               </div>
 
-              <button
-                type="button"
-                onClick={toggleLighting}
-                aria-label={`Switch to ${lighting === 'daylight' ? 'dusk' : 'daylight'} lighting`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-teal-500/50 cursor-pointer whitespace-nowrap"
-              >
-                {lighting === 'daylight' ? (
-                  <Moon className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
-                ) : (
-                  <Sun className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
-                )}
-                <span>{lighting === 'daylight' ? 'Dusk' : 'Daylight'}</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleLighting}
+                  aria-label={`Switch to ${lighting === 'daylight' ? 'dusk' : 'daylight'} lighting`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-teal-500/50 cursor-pointer whitespace-nowrap"
+                >
+                  {lighting === 'daylight' ? (
+                    <Moon className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+                  ) : (
+                    <Sun className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                  )}
+                  <span>{lighting === 'daylight' ? 'Dusk' : 'Daylight'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleRenderQuality}
+                  title="Eco mode turns off shadows and caps DPI at 1x for smoother performance on Windows laptops."
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                    localQuality === 'eco'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-teal-500/50'
+                  }`}
+                >
+                  {localQuality === 'eco' ? 'Eco 3D' : 'Standard 3D'}
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-x-5 gap-y-2 border-t border-slate-100 pt-2.5 lg:grid-cols-6">
@@ -923,7 +871,7 @@ export function Simulation3DPage({
                     <button
                       type="button"
                       onClick={() => {
-                        controllerRef.current?.clearAllLaneBlockages();
+                        sim.clearAllLaneBlockages();
                         onNotify('All blocked lanes reopened.', 'info');
                       }}
                       className="text-[10px] font-semibold text-teal-700 hover:underline cursor-pointer"

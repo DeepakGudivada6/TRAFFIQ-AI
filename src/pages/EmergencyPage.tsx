@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Ambulance,
@@ -18,11 +18,9 @@ import {
 import { INTERSECTIONS, OUTER_EW_EXTENT, OUTER_NS_EXTENT, ROADS } from '../simulation/network';
 import {
   EMERGENCY_ROUTE_OPTIONS,
-  TrafficNetworkEngine,
   type EmergencyRequestStatus,
-  type SimVehicleEntity,
-  type TrafficMetricsSnapshot,
 } from '../simulation/trafficEngine';
+import { useTrafficSimulation } from '../context/TrafficSimulationContext';
 import type {
   EmergencyCategory,
   EmergencyCorridor,
@@ -169,29 +167,28 @@ export function EmergencyPage({
   onCreateEmergency,
   onNavigate,
 }: EmergencyPageProps) {
-  const engineRef = useRef<TrafficNetworkEngine | null>(null);
-  if (!engineRef.current) {
-    engineRef.current = new TrafficNetworkEngine({
-      seed: 202612,
-      signalMode: 'adaptive',
-      vehicleArrivalRatePerMin: 11,
-      pedestrianArrivalRatePerMin: 10,
-      densityMultiplier: 1.0,
-    });
-  }
+  const sim = useTrafficSimulation();
+  const engine = sim.engine;
 
   const [selectedCategory, setSelectedCategory] = useState<EmergencyCategory>('Ambulance');
   const [selectedRouteKey, setSelectedRouteKey] = useState<string>(EMERGENCY_ROUTE_OPTIONS[0].key);
   const [incidentTitle, setIncidentTitle] = useState('');
-  const [simPaused, setSimPaused] = useState(false);
-  const [signalMode, setSignalMode] = useState<'adaptive' | 'fixed'>('adaptive');
-  const [metrics, setMetrics] = useState<TrafficMetricsSnapshot>(() =>
-    engineRef.current!.getMetrics(),
-  );
-  const [activeEmergVehicles, setActiveEmergVehicles] = useState<SimVehicleEntity[]>([]);
-  const [allVehicles, setAllVehicles] = useState<SimVehicleEntity[]>([]);
   const [dispatchNotice, setDispatchNotice] = useState<string | null>(null);
-  const [activeCorridorRecordId, setActiveCorridorRecordId] = useState<string | null>(null);
+
+  const simPaused = sim.runState === 'paused';
+  const setSimPaused = (paused: boolean) => {
+    if (paused) sim.pause();
+    else sim.resume();
+  };
+  const signalMode = sim.signalMode;
+  const metrics = sim.metrics;
+  const allVehicles = sim.vehicles;
+  const activeEmergVehicles = useMemo(
+    () => sim.vehicles.filter((v) => v.type === 'Emergency'),
+    [sim.vehicles],
+  );
+  const activeCorridorRecordId = sim.activeCorridorRecordId;
+  const setActiveCorridorRecordId = sim.setActiveCorridorRecordId;
 
   const selectedRoute = useMemo(
     () =>
@@ -200,46 +197,14 @@ export function EmergencyPage({
     [selectedRouteKey],
   );
 
-  // Deterministic live simulation loop driving the emergency authority schematic
-  useEffect(() => {
-    const engine = engineRef.current!;
-    let lastTs = performance.now();
-    let uiTimer = 0;
-    let raf = 0;
-
-    const frame = (now: number) => {
-      const dt = Math.min(0.08, (now - lastTs) / 1000);
-      lastTs = now;
-      if (!simPaused) {
-        engine.advanceFrame(dt);
-      }
-      uiTimer += dt;
-      if (uiTimer >= 0.12) {
-        uiTimer = 0;
-        const m = engine.getMetrics();
-        setMetrics(m);
-        setAllVehicles(engine.vehicles.slice());
-        setActiveEmergVehicles(engine.vehicles.filter((v) => v.type === 'Emergency'));
-      }
-      raf = requestAnimationFrame(frame);
-    };
-
-    raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
-  }, [simPaused]);
-
   const handleToggleSignalMode = (mode: 'adaptive' | 'fixed') => {
-    const engine = engineRef.current!;
-    engine.setSignalMode(mode);
-    setSignalMode(mode);
-    setMetrics(engine.getMetrics());
+    sim.setSignalMode(mode);
   };
 
   const handleActivateEmergency = async () => {
-    const engine = engineRef.current!;
     setDispatchNotice(null);
     const title = incidentTitle.trim() || CATEGORY_META[selectedCategory].defaultIncident;
-    const spawned = engine.dispatchEmergencyVehicle(selectedRoute.originRoadId, {
+    const spawned = sim.dispatchEmergencyVehicle(selectedRoute.originRoadId, {
       category: selectedCategory,
       route: selectedRoute.route,
       label: title,
@@ -252,9 +217,7 @@ export function EmergencyPage({
       return;
     }
 
-    setSimPaused(false);
-    setMetrics(engine.getMetrics());
-    setActiveEmergVehicles(engine.vehicles.filter((v) => v.type === 'Emergency'));
+    sim.resume();
     setIncidentTitle('');
 
     const queueAhead = engine.vehicles.filter(
@@ -279,20 +242,15 @@ export function EmergencyPage({
   };
 
   const handlePausePriority = () => {
-    const engine = engineRef.current!;
     const nextPaused = !engine.isEmergencyPriorityPaused();
-    engine.setEmergencyPriorityPaused(nextPaused);
-    setMetrics(engine.getMetrics());
+    sim.setEmergencyPriorityPaused(nextPaused);
     if (activeCorridorRecordId) {
       onUpdateStatus(activeCorridorRecordId, nextPaused ? 'Paused' : 'Active Simulation');
     }
   };
 
   const handleEndEvent = (vehicleId?: string) => {
-    const engine = engineRef.current!;
-    engine.endEmergencyVehicle(vehicleId);
-    setMetrics(engine.getMetrics());
-    setActiveEmergVehicles(engine.vehicles.filter((v) => v.type === 'Emergency'));
+    sim.endEmergencyVehicle(vehicleId);
     if (!vehicleId && activeCorridorRecordId) {
       onUpdateStatus(activeCorridorRecordId, 'Ended');
       setActiveCorridorRecordId(null);
@@ -300,22 +258,13 @@ export function EmergencyPage({
   };
 
   const handleResetSimulation = () => {
-    const engine = engineRef.current!;
-    engine.reset(202612, true);
-    engine.setSignalMode(signalMode);
-    setSimPaused(false);
     setDispatchNotice(null);
-    setActiveCorridorRecordId(null);
-    setMetrics(engine.getMetrics());
-    setAllVehicles(engine.vehicles.slice());
-    setActiveEmergVehicles([]);
+    sim.reset();
   };
 
   const handleTriggerPedestrians = () => {
-    const engine = engineRef.current!;
-    engine.triggerPedestrianRequest('INT_A', undefined, 3);
-    engine.triggerPedestrianRequest('INT_B', undefined, 3);
-    setMetrics(engine.getMetrics());
+    sim.triggerPedestrianRequest('INT_A', undefined, 3);
+    sim.triggerPedestrianRequest('INT_B', undefined, 3);
   };
 
   // Highlight active route (or currently selected route preview) on SVG schematic
@@ -592,7 +541,7 @@ export function EmergencyPage({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setSimPaused((p) => !p)}
+                onClick={() => setSimPaused(!simPaused)}
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 {simPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}

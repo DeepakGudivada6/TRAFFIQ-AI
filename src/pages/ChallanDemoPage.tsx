@@ -40,7 +40,14 @@ function challanStatusClasses(status: DemoChallanRecord['status']): string {
 }
 
 function escapeCsvCell(val: string | number): string {
-  const str = String(val);
+  let str = String(val);
+  if (
+    typeof val !== 'number' &&
+    /^[=+\-@\t\r]/.test(str) &&
+    !/^[+-]?\d+(\.\d+)?%?$/.test(str)
+  ) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

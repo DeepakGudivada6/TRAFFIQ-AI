@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CinematicIntro } from './components/intro/CinematicIntro';
 import { ControlShell } from './components/layout/ControlShell';
 import { ToastNotice } from './components/ui/ToastNotice';
+import {
+  TrafficSimulationProvider,
+  useTrafficSimulation,
+} from './context/TrafficSimulationContext';
 import { OverviewPage } from './pages/OverviewPage';
 import { MonitoringPage } from './pages/MonitoringPage';
 import { Simulation3DPage } from './pages/Simulation3DPage';
@@ -65,6 +69,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultCityFilter: 'All',
   refreshIntervalSec: 1,
   showDataSourceNotice: true,
+  renderQuality: 'standard',
 };
 
 function loadSettings(): AppSettings {
@@ -89,14 +94,89 @@ function durationForPhase(phase: SignalPhase): number {
   return 32;
 }
 
-export default function App() {
+const VALID_PAGES = new Set<NavPageId>([
+  'overview',
+  'monitoring',
+  'simulation',
+  'comparison',
+  'detection',
+  'violations',
+  'challan',
+  'emergency',
+  'routes',
+  'analytics',
+  'reports',
+  'administration',
+  'settings',
+]);
+
+function readInitialHashPage(): NavPageId {
+  try {
+    const raw = window.location.hash.replace(/^#\/?/, '').trim() as NavPageId;
+    return VALID_PAGES.has(raw) ? raw : 'overview';
+  } catch {
+    return 'overview';
+  }
+}
+
+function AppShell({
+  settings,
+  onSettingsChange,
+}: {
+  settings: AppSettings;
+  onSettingsChange: (next: AppSettings) => void;
+}) {
+  const sim = useTrafficSimulation();
   const [showIntro, setShowIntro] = useState(true);
-  const [activePage, setActivePage] = useState<NavPageId>('overview');
-  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [activePage, setActivePage] = useState<NavPageId>(() => readInitialHashPage());
+  const [navHistory, setNavHistory] = useState<NavPageId[]>([]);
+
+  const navigate = useCallback(
+    (page: NavPageId) => {
+      if (page === activePage) return;
+      setNavHistory((prev) => [...prev.slice(-19), activePage]);
+      setActivePage(page);
+      try {
+        window.history.pushState({ page }, '', `#${page}`);
+      } catch {
+        // ignore history API errors in sandboxed iframes
+      }
+    },
+    [activePage],
+  );
+
+  const handleBack = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const target = prev[prev.length - 1];
+      setActivePage(target);
+      try {
+        window.history.pushState({ page: target }, '', `#${target}`);
+      } catch {
+        // ignore history API errors
+      }
+      return prev.slice(0, -1);
+    });
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = readInitialHashPage();
+      setActivePage(next);
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', onPopState);
+    };
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [cameras, setCameras] = useState<CameraFeed[]>([]);
+  const camerasRef = useRef<CameraFeed[]>([]);
+  camerasRef.current = cameras;
   const [violations, setViolations] = useState<ViolationRecord[]>([]);
   const [demoChallans, setDemoChallans] = useState<DemoChallanRecord[]>([]);
   const [emergencies, setEmergencies] = useState<EmergencyCorridor[]>([]);
@@ -147,15 +227,6 @@ export default function App() {
     void loadAll();
   }, [loadAll]);
 
-  // Persist user preferences in localStorage
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    } catch {
-      // ignore quota errors
-    }
-  }, [settings]);
-
   // Live simulated clock & optional signal countdown progression
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -200,17 +271,44 @@ export default function App() {
     id: string,
     patch: Partial<Pick<CameraFeed, 'status' | 'signalMode'>>,
   ) => {
-    setCameras((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    const syncOverviewFrom = (list: CameraFeed[]) => {
+      const activeList = list.filter((c) => c.status === 'Active');
+      const totalVehiclesPerHour = activeList.reduce((acc, c) => acc + c.vehicleCountHour, 0);
+      const avgWaitTimeSec = activeList.length
+        ? Math.round(activeList.reduce((acc, c) => acc + c.avgWaitSec, 0) / activeList.length)
+        : 0;
+      const avgDensityPercent = activeList.length
+        ? Math.round(activeList.reduce((acc, c) => acc + c.densityPercent, 0) / activeList.length)
+        : 0;
+      setOverview((prev) =>
+        prev
+          ? {
+              ...prev,
+              summary: {
+                ...prev.summary,
+                activeCameras: activeList.length,
+                totalCameras: list.length,
+                totalVehiclesPerHour,
+                avgWaitTimeSec,
+                avgDensityPercent,
+              },
+            }
+          : prev,
+      );
+    };
+
+    const optimisticNext = camerasRef.current.map((c) =>
+      c.id === id ? { ...c, ...patch } : c,
+    );
+    camerasRef.current = optimisticNext;
+    setCameras(optimisticNext);
+    syncOverviewFrom(optimisticNext);
     try {
       const updated = await updateCamera(id, patch);
-      setCameras((prev) => prev.map((c) => (c.id === id ? updated : c)));
-      setOverview((prev) => {
-        if (!prev) return prev;
-        const activeCount = cameras.filter((c) =>
-          c.id === id ? (patch.status ?? c.status) === 'Active' : c.status === 'Active',
-        ).length;
-        return { ...prev, summary: { ...prev.summary, activeCameras: activeCount } };
-      });
+      const serverNext = camerasRef.current.map((c) => (c.id === id ? updated : c));
+      camerasRef.current = serverNext;
+      setCameras(serverNext);
+      syncOverviewFrom(serverNext);
     } catch {
       // fallback silently keeps optimistic state in demo mode
     }
@@ -225,7 +323,29 @@ export default function App() {
   }) => {
     try {
       const created = await createCamera(payload);
-      setCameras((prev) => [...prev, created]);
+      const next = [...camerasRef.current, created];
+      camerasRef.current = next;
+      setCameras(next);
+      const activeList = next.filter((c) => c.status === 'Active');
+      setOverview((ov) =>
+        ov
+          ? {
+              ...ov,
+              summary: {
+                ...ov.summary,
+                activeCameras: activeList.length,
+                totalCameras: next.length,
+                totalVehiclesPerHour: activeList.reduce((acc, c) => acc + c.vehicleCountHour, 0),
+                avgWaitTimeSec: activeList.length
+                  ? Math.round(activeList.reduce((acc, c) => acc + c.avgWaitSec, 0) / activeList.length)
+                  : 0,
+                avgDensityPercent: activeList.length
+                  ? Math.round(activeList.reduce((acc, c) => acc + c.densityPercent, 0) / activeList.length)
+                  : 0,
+              },
+            }
+          : ov,
+      );
       notify(`Added simulated camera node "${created.name}".`, 'success');
     } catch {
       notify('Could not reach backend API to add camera node.');
@@ -350,7 +470,9 @@ export default function App() {
   const handleResetAll = async () => {
     await resetDemoData();
     await loadAll();
-    notify('All simulated demo data restored to initial state.', 'success');
+    await sim.refreshAnalytics();
+    sim.reset();
+    notify('All simulated demo data, stored sessions, and engine state restored.', 'success');
   };
 
   const renderPage = () => {
@@ -379,7 +501,7 @@ export default function App() {
             selectedCameraId={selectedCameraId}
             onSelectCamera={setSelectedCameraId}
             defaultShowDemoOverlay={settings.showDemoOverlayOnOverview}
-            onNavigate={setActivePage}
+            onNavigate={navigate}
             onCycleSignal={handleCycleSignal}
           />
         );
@@ -394,6 +516,7 @@ export default function App() {
                 status: cam.status === 'Active' ? 'Standby' : 'Active',
               })
             }
+            onNavigate={navigate}
             onNotify={notify}
           />
         );
@@ -401,8 +524,12 @@ export default function App() {
         return (
           <Simulation3DPage
             defaultSpeedMultiplier={settings.simulationSpeedMultiplier}
+            renderQuality={settings.renderQuality ?? 'standard'}
+            onChangeRenderQuality={(mode) =>
+              onSettingsChange({ ...settings, renderQuality: mode })
+            }
             onNotify={notify}
-            onOpenComparison={() => setActivePage('comparison')}
+            onOpenComparison={() => navigate('comparison')}
             cvImport={cvImport}
             onClearCvImport={() => {
               setCvImport(null);
@@ -414,7 +541,7 @@ export default function App() {
         return (
           <ComparisonPage
             onNotify={notify}
-            onOpen3DSimulation={() => setActivePage('simulation')}
+            onOpen3DSimulation={() => navigate('simulation')}
           />
         );
       case 'detection':
@@ -424,7 +551,7 @@ export default function App() {
             onNotify={notify}
             onSendToSimulation={(payload) => {
               setCvImport(payload);
-              setActivePage('simulation');
+              navigate('simulation');
               notify(
                 `Imported ${payload.vehicleArrivalRatePerMin} veh/min & ${Math.round(
                   payload.densityMultiplier * 100,
@@ -444,7 +571,7 @@ export default function App() {
             onCreateViolation={handleCreateViolation}
             onOpenChallan={(id) => {
               setChallanViolationId(id);
-              setActivePage('challan');
+              navigate('challan');
             }}
           />
         );
@@ -465,7 +592,7 @@ export default function App() {
             emergencies={emergencies}
             onUpdateStatus={(id, s) => void handleUpdateEmergency(id, s)}
             onCreateEmergency={handleCreateEmergency}
-            onNavigate={setActivePage}
+            onNavigate={navigate}
           />
         );
       case 'routes':
@@ -493,7 +620,7 @@ export default function App() {
         return (
           <SettingsPage
             settings={settings}
-            onChange={setSettings}
+            onChange={onSettingsChange}
             onReplayIntro={() => setShowIntro(true)}
             onResetAllData={handleResetAll}
           />
@@ -512,7 +639,9 @@ export default function App() {
 
       <ControlShell
         activePage={activePage}
-        onNavigate={setActivePage}
+        onNavigate={navigate}
+        canGoBack={navHistory.length > 0}
+        onBack={handleBack}
         onReplayIntro={() => setShowIntro(true)}
         showNoticeBanner={settings.showDataSourceNotice}
         simClockLabel={simClock}
@@ -536,5 +665,23 @@ export default function App() {
         onDismiss={() => setToast(null)}
       />
     </>
+  );
+}
+
+export default function App() {
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch {
+      // ignore quota errors
+    }
+  }, [settings]);
+
+  return (
+    <TrafficSimulationProvider defaultSpeedMultiplier={settings.simulationSpeedMultiplier}>
+      <AppShell settings={settings} onSettingsChange={setSettings} />
+    </TrafficSimulationProvider>
   );
 }

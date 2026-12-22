@@ -8,7 +8,14 @@ import type {
 import type { AnalyticsSessionsResponse } from '../services/api';
 
 function escapeCsv(val: string | number | null | undefined): string {
-  const s = val == null ? '' : String(val);
+  let s = val == null ? '' : String(val);
+  if (
+    typeof val !== 'number' &&
+    /^[=+\-@\t\r]/.test(s) &&
+    !/^[+-]?\d+(\.\d+)?%?$/.test(s)
+  ) {
+    s = `'${s}`;
+  }
   if (/[",\n\r]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }

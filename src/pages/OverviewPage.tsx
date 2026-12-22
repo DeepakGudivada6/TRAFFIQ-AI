@@ -11,9 +11,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Eye, EyeOff } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Siren } from 'lucide-react';
 import { CameraViewport } from '../components/ui/CameraViewport';
 import { AnimatedNumber } from '../components/ui/AnimatedNumber';
+import { useTrafficSimulation } from '../context/TrafficSimulationContext';
 import type { CameraFeed, NavPageId, OverviewPayload } from '../types/traffic';
 import { congestionColorClass, formatNumber, signalColorClass } from '../utils/formatters';
 
@@ -39,6 +40,9 @@ export function OverviewPage({
   onCycleSignal,
 }: OverviewPageProps) {
   const [showOverlay, setShowOverlay] = useState(defaultShowDemoOverlay);
+  const sim = useTrafficSimulation();
+  const displayWaitDeltaPct =
+    sim.adaptiveMeanWaitReductionPct ?? data.summary.adaptiveDelayReductionPct;
 
   const activeCamera =
     cameras.find((c) => c.id === selectedCameraId) ?? cameras[0];
@@ -56,6 +60,52 @@ export function OverviewPage({
 
   return (
     <div className="space-y-6">
+      {/* Live synchronized engine snapshot bar */}
+      <section className="panel-surface flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <span className="font-display font-bold text-slate-900">
+            Live Simulation Engine
+          </span>
+          <span className="font-mono tabular-nums text-slate-600">
+            t={sim.metrics.simTimeSec.toFixed(1)}s
+          </span>
+          <span className="font-mono tabular-nums text-slate-700">
+            {sim.metrics.activeVehicles} active · {sim.metrics.queuedVehicles} queued
+          </span>
+          <span className="font-mono tabular-nums text-teal-700">
+            avg wait {sim.metrics.avgWaitSec}s · {sim.metrics.throughputPerHour} v/h
+          </span>
+          <span className="font-mono text-[11px] text-slate-600">
+            INT-A:{' '}
+            <strong className={signalColorClass(sim.metrics.intersections.INT_A.nsPhase)}>
+              NS {sim.metrics.intersections.INT_A.nsPhase}
+            </strong>{' '}
+            · INT-B:{' '}
+            <strong className={signalColorClass(sim.metrics.intersections.INT_B.ewPhase)}>
+              EW {sim.metrics.intersections.INT_B.ewPhase}
+            </strong>
+          </span>
+          {sim.metrics.activeEmergencyCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onNavigate('emergency')}
+              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 cursor-pointer"
+            >
+              <Siren className="h-3 w-3" aria-hidden="true" />
+              {sim.metrics.activeEmergencyCount} emergency active
+            </button>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('simulation')}
+          className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800 cursor-pointer whitespace-nowrap"
+        >
+          <span>Open 3D View</span>
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </section>
+
       {/* Primary visual centerpiece: Large traffic surveillance scene + signal controller */}
       <section className="grid grid-cols-1 items-stretch gap-5 xl:grid-cols-12">
         <div className="flex flex-col gap-3.5 xl:col-span-8">
@@ -278,8 +328,20 @@ export function OverviewPage({
           <div className="mt-1.5 text-2xl font-bold text-slate-900">
             <AnimatedNumber value={data.summary.avgWaitTimeSec} suffix="s" />
           </div>
-          <div className="mt-0.5 text-[11px] font-medium text-emerald-700">
-            -{data.summary.adaptiveDelayReductionPct}% in adaptive sim
+          <div
+            className={`mt-0.5 text-[11px] font-medium ${
+              displayWaitDeltaPct > 0
+                ? 'text-emerald-700'
+                : displayWaitDeltaPct < 0
+                  ? 'text-rose-700'
+                  : 'text-slate-500'
+            }`}
+          >
+            {displayWaitDeltaPct > 0
+              ? `-${displayWaitDeltaPct}% avg wait (stored sims)`
+              : displayWaitDeltaPct < 0
+                ? `+${Math.abs(displayWaitDeltaPct)}% avg wait (stored sims)`
+                : 'See Analytics for sim runs'}
           </div>
         </div>
         <div className="p-4">

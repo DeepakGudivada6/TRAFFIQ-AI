@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { Film, Pause, Play, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, Film, Pause, Play, Siren, Trash2, Upload } from 'lucide-react';
 import { CameraViewport } from '../components/ui/CameraViewport';
-import type { CameraFeed } from '../types/traffic';
+import { useTrafficSimulation } from '../context/TrafficSimulationContext';
+import type { CameraFeed, NavPageId } from '../types/traffic';
 import { congestionColorClass, signalColorClass } from '../utils/formatters';
 
 interface MonitoringPageProps {
@@ -9,6 +10,7 @@ interface MonitoringPageProps {
   selectedCameraId: string;
   onSelectCamera: (id: string) => void;
   onToggleCameraStatus: (cam: CameraFeed) => void;
+  onNavigate?: (page: NavPageId) => void;
   onNotify: (msg: string, tone?: 'info' | 'success') => void;
 }
 
@@ -17,11 +19,12 @@ export function MonitoringPage({
   selectedCameraId,
   onSelectCamera,
   onToggleCameraStatus,
+  onNavigate,
   onNotify,
 }: MonitoringPageProps) {
+  const sim = useTrafficSimulation();
   const [cityFilter, setCityFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState<'All' | CameraFeed['status']>('All');
-  const [simModeActive, setSimModeActive] = useState(true);
   const [showDemoBoxes, setShowDemoBoxes] = useState(false);
   const [uploadedVideoUrl, setUploadedVideoUrl] = useState<string | null>(null);
   const [uploadedVideoName, setUploadedVideoName] = useState<string | null>(null);
@@ -77,6 +80,110 @@ export function MonitoringPage({
 
   return (
     <div className="space-y-6">
+      {/* Live synchronized intersection states from shared TrafficNetworkEngine */}
+      <section className="panel-surface rounded-xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div>
+            <h2 className="font-display text-sm font-bold text-slate-900">
+              Live corridor intersections (synced with 3D Simulation)
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              Real-time signal phases, vehicle queues, pedestrian requests, and emergency priority
+              from the shared simulation engine (t={sim.metrics.simTimeSec.toFixed(1)}s ·{' '}
+              {sim.signalMode === 'adaptive' ? 'Adaptive' : 'Fixed-Time'}).
+            </p>
+          </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('simulation')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-700 hover:border-teal-500/40 cursor-pointer whitespace-nowrap"
+            >
+              <span>Inspect in 3D</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+          {(['INT_A', 'INT_B'] as const).map((id) => {
+            const intSnap = sim.metrics.intersections[id];
+            const selected = sim.selectedIntersection === id;
+            const avgDens = Math.round(
+              ((intSnap.approachMetrics.N.density +
+                intSnap.approachMetrics.S.density +
+                intSnap.approachMetrics.E.density +
+                intSnap.approachMetrics.W.density) /
+                4) *
+                100,
+            );
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => sim.setSelectedIntersection(id)}
+                className={`rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
+                  selected
+                    ? 'border-teal-600 bg-teal-50/40'
+                    : 'border-slate-200 bg-[#F7F9FC] hover:border-slate-300'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-display text-xs font-bold text-slate-900">
+                    {intSnap.name}
+                  </span>
+                  <div className="flex items-center gap-2 font-mono text-[10px] font-semibold">
+                    {intSnap.emergencyPriorityAxis && (
+                      <span className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-700">
+                        <Siren className="h-3 w-3" aria-hidden="true" />
+                        {intSnap.emergencyPriorityAxis} PRIORITY
+                      </span>
+                    )}
+                    <span className="rounded bg-white px-2 py-0.5 text-slate-700 border border-slate-200">
+                      {avgDens}% density
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-2.5 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                  <div className="rounded-lg bg-white px-2.5 py-1.5 border border-slate-200">
+                    <div className="text-[10px] text-slate-500">N–S Phase</div>
+                    <div className={`font-mono font-bold ${signalColorClass(intSnap.nsPhase)}`}>
+                      {intSnap.nsPhase}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-white px-2.5 py-1.5 border border-slate-200">
+                    <div className="text-[10px] text-slate-500">E–W Phase</div>
+                    <div className={`font-mono font-bold ${signalColorClass(intSnap.ewPhase)}`}>
+                      {intSnap.ewPhase}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-white px-2.5 py-1.5 border border-slate-200">
+                    <div className="text-[10px] text-slate-500">Queues (NS/EW)</div>
+                    <div className="font-mono font-bold tabular-nums text-slate-800">
+                      {intSnap.nsQueue} / {intSnap.ewQueue}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-white px-2.5 py-1.5 border border-slate-200">
+                    <div className="text-[10px] text-slate-500">Pedestrian</div>
+                    <div
+                      className={`font-mono font-bold ${
+                        intSnap.pedestrianSignal === 'WALK'
+                          ? 'text-emerald-700'
+                          : intSnap.pedestrianSignal === 'CLEAR'
+                            ? 'text-amber-700'
+                            : 'text-slate-700'
+                      }`}
+                    >
+                      {intSnap.pedestrianSignal === 'DONT_WALK' ? 'WAIT' : intSnap.pedestrianSignal}{' '}
+                      ({intSnap.waitingPedestrians})
+                    </div>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -130,15 +237,15 @@ export function MonitoringPage({
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => setSimModeActive((v) => !v)}
+            onClick={sim.toggleRun}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
           >
-            {simModeActive ? (
+            {sim.runState === 'running' ? (
               <Pause className="h-3.5 w-3.5 text-teal-600" aria-hidden="true" />
             ) : (
               <Play className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
             )}
-            <span>{simModeActive ? 'Simulated Cycling: On' : 'Simulated Cycling: Paused'}</span>
+            <span>{sim.runState === 'running' ? 'Live Engine: Running' : 'Live Engine: Paused'}</span>
           </button>
 
           <button

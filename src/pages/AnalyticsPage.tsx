@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -32,15 +32,9 @@ import type {
   AnalyticsIntersectionFilter,
   AnalyticsStrategyFilter,
   SignalPhaseDistribution,
-  StoredSimulationSession,
 } from '../types/analytics';
 import type { EmergencyCategory } from '../types/traffic';
-import {
-  createAnalyticsSession,
-  deleteAnalyticsSession,
-  fetchAnalyticsSessions,
-  type AnalyticsSessionsResponse,
-} from '../services/api';
+import { useTrafficSimulation } from '../context/TrafficSimulationContext';
 import { ANALYTICS_SCENARIO_CATALOG } from '../simulation/analyticsEngine';
 import { downloadSessionCsv, generateSimulationPdfReport } from '../utils/pdfReport';
 import { formatNumber } from '../utils/formatters';
@@ -98,15 +92,20 @@ function phaseDistToChart(d: SignalPhaseDistribution) {
 }
 
 export function AnalyticsPage({ onNotify }: AnalyticsPageProps) {
-  const [sessions, setSessions] = useState<StoredSimulationSession[]>([]);
-  const [emergencySummary, setEmergencySummary] =
-    useState<AnalyticsSessionsResponse['emergencySummary'] | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    sessions,
+    emergencySummary,
+    selectedSessionId,
+    setSelectedSessionId,
+    analyticsLoading: loading,
+    analyticsError: error,
+    refreshAnalytics: loadSessions,
+    runAndSaveSession,
+    removeSession,
+  } = useTrafficSimulation();
 
   // Interactive Filters
   const [scenarioFilter, setScenarioFilter] = useState<string>('ALL');
-  const [selectedSessionId, setSelectedSessionId] = useState<string>('');
   const [intersectionFilter, setIntersectionFilter] = useState<AnalyticsIntersectionFilter>('ALL');
   const [strategyFilter, setStrategyFilter] = useState<AnalyticsStrategyFilter>('both');
   const [trendMetric, setTrendMetric] = useState<
@@ -122,31 +121,6 @@ export function AnalyticsPage({ onNotify }: AnalyticsPageProps) {
   const [runSeed, setRunSeed] = useState('202625');
   const [runEmergency, setRunEmergency] = useState(true);
   const [runEmCategory, setRunEmCategory] = useState<EmergencyCategory>('Ambulance');
-
-  const loadSessions = useCallback(async (preferredId?: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await fetchAnalyticsSessions();
-      setSessions(data.sessions);
-      setEmergencySummary(data.emergencySummary);
-      if (preferredId && data.sessions.some((s) => s.sessionId === preferredId)) {
-        setSelectedSessionId(preferredId);
-      } else if (data.sessions.length > 0) {
-        setSelectedSessionId((prev) =>
-          data.sessions.some((s) => s.sessionId === prev) ? prev : data.sessions[0].sessionId,
-        );
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load stored simulation sessions.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadSessions();
-  }, [loadSessions]);
 
   const scenarioOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -177,7 +151,7 @@ export function AnalyticsPage({ onNotify }: AnalyticsPageProps) {
     const seed = Number.isFinite(parsedSeed) && parsedSeed > 0 ? parsedSeed : 202625;
     setRunningSim(true);
     try {
-      const created = await createAnalyticsSession({
+      const created = await runAndSaveSession({
         ...tpl,
         seed,
         durationSec: runDuration,
@@ -185,7 +159,6 @@ export function AnalyticsPage({ onNotify }: AnalyticsPageProps) {
         emergencyCategory: runEmCategory,
         isSeededBaseline: false,
       });
-      await loadSessions(created.sessionId);
       setScenarioFilter('ALL');
       setShowRunForm(false);
       onNotify?.(
@@ -202,9 +175,8 @@ export function AnalyticsPage({ onNotify }: AnalyticsPageProps) {
   const handleDeleteSession = async () => {
     if (!session || session.isSeededBaseline) return;
     try {
-      await deleteAnalyticsSession(session.sessionId);
+      await removeSession(session.sessionId);
       onNotify?.(`Removed stored session ${session.sessionId}.`, 'info');
-      await loadSessions();
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'Could not delete session.');
     }
@@ -766,7 +738,8 @@ export function AnalyticsPage({ onNotify }: AnalyticsPageProps) {
                     <Bar dataKey="motorcycles" name="Motorcycles" stackId="v" fill={VEHICLE_COLORS.Motorcycle} />
                     <Bar dataKey="cars" name="Cars" stackId="v" fill={VEHICLE_COLORS.Car} />
                     <Bar dataKey="buses" name="Buses" stackId="v" fill={VEHICLE_COLORS.Bus} />
-                    <Bar dataKey="trucks" name="Trucks" stackId="v" fill={VEHICLE_COLORS.Truck} radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="trucks" name="Trucks" stackId="v" fill={VEHICLE_COLORS.Truck} />
+                    <Bar dataKey="emergency" name="Emergency" stackId="v" fill={VEHICLE_COLORS.Emergency} radius={[3, 3, 0, 0]} />
                   </>
                 ) : (
                   <>

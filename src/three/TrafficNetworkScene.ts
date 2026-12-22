@@ -48,6 +48,7 @@ export type NetworkCameraPreset =
   | 'topdown';
 
 export type NetworkLightingMood = 'daylight' | 'dusk';
+export type NetworkRenderQuality = 'standard' | 'eco';
 
 interface VehicleSignalRig {
   intersectionId: IntersectionId;
@@ -247,11 +248,16 @@ export class TrafficNetworkSceneController {
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private isSoftwareGl: boolean;
+  private renderQuality: NetworkRenderQuality;
   private vehicleMeshes = new Map<string, THREE.Group>();
   private pedMeshes = new Map<string, PedMeshEntry>();
   private laneBlockageMeshes = new Map<string, THREE.Group>();
   private emergencyRouteGroup = new THREE.Group();
   private lastHighlightKey = '';
+  private _activeVehIds = new Set<string>();
+  private _activeBlockKeys = new Set<string>();
+  private _activePedIds = new Set<string>();
+  private _activeEmergs: SimVehicleEntity[] = [];
   private vehicleSignalRigs: VehicleSignalRig[] = [];
   private pedSignalRigs: PedSignalRig[] = [];
   private keyLight!: THREE.DirectionalLight;
@@ -276,11 +282,14 @@ export class TrafficNetworkSceneController {
     container: HTMLElement,
     initialConfig: Partial<SimulationConfig> = {},
     onSnapshot?: (metrics: TrafficMetricsSnapshot, vehicles: SimVehicleEntity[]) => void,
+    existingEngine?: TrafficNetworkEngine,
+    initialQuality: NetworkRenderQuality = 'standard',
   ) {
     this.container = container;
     this.onSnapshot = onSnapshot;
     this.isSoftwareGl = detectSoftwareWebGL();
-    this.engine = new TrafficNetworkEngine(initialConfig);
+    this.renderQuality = initialQuality;
+    this.engine = existingEngine ?? new TrafficNetworkEngine(initialConfig);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xcde2f2);
@@ -298,8 +307,9 @@ export class TrafficNetworkSceneController {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    const lowCost = this.isSoftwareGl || this.renderQuality === 'eco';
+    this.renderer.setPixelRatio(lowCost ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !lowCost;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(width, height);
     this.renderer.domElement.style.display = 'block';
@@ -313,7 +323,7 @@ export class TrafficNetworkSceneController {
     pmremGenerator.dispose();
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.enableDamping = !lowCost;
     this.controls.dampingFactor = 0.06;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
     this.controls.minDistance = 12;
@@ -357,8 +367,8 @@ export class TrafficNetworkSceneController {
 
     this.keyLight = new THREE.DirectionalLight(0xfff6e3, 1.9);
     this.keyLight.position.set(55, 86, 48);
-    this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.set(2048, 2048);
+    this.keyLight.castShadow = !this.isSoftwareGl && this.renderQuality !== 'eco';
+    this.keyLight.shadow.mapSize.set(1024, 1024);
     const d = 105;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
@@ -1039,9 +1049,13 @@ export class TrafficNetworkSceneController {
     const strobeRed = Math.floor(this.blinkTimer * 7.5) % 2 === 0;
     const hazardOn = Math.floor(this.blinkTimer * 3.0) % 2 === 0;
 
-    // Sync vehicles strictly from engine state
-    const activeVehIds = new Set<string>();
-    for (const v of this.engine.vehicles) {
+    // Sync vehicles strictly from engine state (zero per-frame Set allocations)
+    const activeVehIds = this._activeVehIds;
+    activeVehIds.clear();
+    const activeEmergs = this._activeEmergs;
+    activeEmergs.length = 0;
+    for (let vi = 0; vi < this.engine.vehicles.length; vi++) {
+      const v = this.engine.vehicles[vi];
       activeVehIds.add(v.id);
       let mesh = this.vehicleMeshes.get(v.id);
       if (!mesh) {
@@ -1057,6 +1071,7 @@ export class TrafficNetworkSceneController {
       updateTurnIndicators(mesh, v.turnIntent, blinkOn);
 
       if (v.type === 'Emergency') {
+        activeEmergs.push(v);
         for (let i = 0; i < mesh.children.length; i++) {
           const child = mesh.children[i];
           if (child instanceof THREE.Mesh) {
@@ -1078,7 +1093,8 @@ export class TrafficNetworkSceneController {
     }
 
     // Sync lane blockage barricades strictly from engine state
-    const activeBlockKeys = new Set<string>();
+    const activeBlockKeys = this._activeBlockKeys;
+    activeBlockKeys.clear();
     for (const b of this.engine.getBlockedLanes()) {
       activeBlockKeys.add(b.key);
       let group = this.laneBlockageMeshes.get(b.key);
@@ -1102,19 +1118,12 @@ export class TrafficNetworkSceneController {
     }
 
     // Visual route highlighting for active emergency vehicles
-    const activeEmergs = this.engine.vehicles.filter((v) => v.type === 'Emergency');
     const highlightKey = activeEmergs
       .map((v) => `${v.id}:${v.emergencyCategory ?? 'Amb'}:${v.route.join(',')}:${this.engine.isEmergencyPriorityPaused() ? 'P' : 'A'}`)
       .join('|');
     if (highlightKey !== this.lastHighlightKey) {
       this.lastHighlightKey = highlightKey;
-      while (this.emergencyRouteGroup.children.length > 0) {
-        const child = this.emergencyRouteGroup.children.pop();
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          if (child.material instanceof THREE.Material) child.material.dispose();
-        }
-      }
+      this.clearEmergencyRouteMeshes();
       const paused = this.engine.isEmergencyPriorityPaused();
       for (const em of activeEmergs) {
         const color = paused
@@ -1131,6 +1140,7 @@ export class TrafficNetworkSceneController {
           side: THREE.DoubleSide,
           depthWrite: false,
         });
+        let addedAny = false;
         for (const rId of em.route) {
           const road = ROADS[rId];
           if (!road) continue;
@@ -1141,17 +1151,19 @@ export class TrafficNetworkSceneController {
             isEw ? road.length : 8.2,
             isEw ? 8.2 : road.length,
           );
-          const strip = new THREE.Mesh(geo, ribbonMat.clone());
+          const strip = new THREE.Mesh(geo, ribbonMat);
           strip.rotation.x = -Math.PI / 2;
           strip.position.set(midX + road.tz * 4.0, 0.045, midZ - road.tx * 4.0);
           this.emergencyRouteGroup.add(strip);
+          addedAny = true;
         }
-        ribbonMat.dispose();
+        if (!addedAny) ribbonMat.dispose();
       }
     }
 
     // Sync pedestrians strictly from engine state
-    const activePedIds = new Set<string>();
+    const activePedIds = this._activePedIds;
+    activePedIds.clear();
     for (const p of this.engine.pedestrians) {
       activePedIds.add(p.id);
       let entry = this.pedMeshes.get(p.id);
@@ -1405,6 +1417,35 @@ export class TrafficNetworkSceneController {
     this.emitSnapshot();
   }
 
+  private clearEmergencyRouteMeshes() {
+    const mats = new Set<THREE.Material>();
+    while (this.emergencyRouteGroup.children.length > 0) {
+      const child = this.emergencyRouteGroup.children.pop();
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        if (Array.isArray(child.material)) {
+          for (const m of child.material) mats.add(m);
+        } else if (child.material instanceof THREE.Material) {
+          mats.add(child.material);
+        }
+      }
+    }
+    for (const m of mats) m.dispose();
+  }
+
+  public setRenderQuality(mode: NetworkRenderQuality) {
+    this.renderQuality = mode;
+    const lowCost = this.isSoftwareGl || mode === 'eco';
+    this.renderer.setPixelRatio(lowCost ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !lowCost;
+    this.keyLight.castShadow = !lowCost;
+    if (!lowCost) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.controls.enableDamping = !lowCost;
+    this.handleResize();
+  }
+
   public dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
@@ -1412,6 +1453,11 @@ export class TrafficNetworkSceneController {
     window.removeEventListener('resize', this.onResizeBound);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLostBound);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
+    this.clearEmergencyRouteMeshes();
+    if (this.scene.environment) {
+      this.scene.environment.dispose();
+      this.scene.environment = null;
+    }
     this.controls.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

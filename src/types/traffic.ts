@@ -252,6 +252,7 @@ export interface AppSettings {
   defaultCityFilter: string;
   refreshIntervalSec: number;
   showDataSourceNotice: boolean;
+  renderQuality?: 'standard' | 'eco';
 }
 
 export interface AdminOperator {

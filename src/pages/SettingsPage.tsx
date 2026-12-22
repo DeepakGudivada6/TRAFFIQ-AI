@@ -110,6 +110,26 @@ export function SettingsPage({
             <option value={2}>2.0x (Rapid preview)</option>
           </select>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 p-5">
+          <div>
+            <div className="text-sm font-semibold text-slate-900">3D rendering quality</div>
+            <div className="mt-0.5 text-xs text-slate-500">
+              Choose Eco mode to disable shadows and cap pixel ratio on older Windows laptops or
+              integrated GPUs.
+            </div>
+          </div>
+          <select
+            value={settings.renderQuality ?? 'standard'}
+            onChange={(e) =>
+              update('renderQuality', e.target.value === 'eco' ? 'eco' : 'standard')
+            }
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
+          >
+            <option value="standard">Standard (Shadows &amp; Crisp DPI)</option>
+            <option value="eco">Eco (Low-Spec / Smooth FPS)</option>
+          </select>
+        </div>
       </div>
 
       <div className="panel-surface flex flex-wrap items-center justify-between gap-4 rounded-xl p-5">
