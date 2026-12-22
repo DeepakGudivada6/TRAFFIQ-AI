@@ -272,7 +272,7 @@ export function SoundProvider({
 
   const setVolume = useCallback(
     (next: number) => {
-      const clamped = Number.isFinite(next) ? Math.max(0, Math.min(1, next)) : 0.85;
+      const clamped = Number.isFinite(next) ? Math.max(0, Math.min(1.5, next)) : 1.0;
       soundEngine.setVolume(clamped);
       musicEngine.setMasterVolume(clamped);
       onChangeVolume?.(clamped);
@@ -307,7 +307,7 @@ export function SoundProvider({
 
   const setMusicVolume = useCallback(
     (next: number) => {
-      const clamped = Number.isFinite(next) ? Math.max(0, Math.min(1, next)) : 0.45;
+      const clamped = Number.isFinite(next) ? Math.max(0, Math.min(1.5, next)) : 0.65;
       musicEngine.setMusicVolume(clamped);
       onChangeMusicVolume?.(clamped);
       if (clamped > 0 && !musicEnabledRef.current) {

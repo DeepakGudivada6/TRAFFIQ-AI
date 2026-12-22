@@ -1741,7 +1741,7 @@ export class TrafficNetworkEngine {
     }
 
     // Standard live continuous spawning (used in interactive 3D mode)
-    const maxNetworkVehicles = Math.round(52 * this.config.densityMultiplier);
+    const maxNetworkVehicles = Math.round(118 * this.config.densityMultiplier);
     const nsMult = this.config.nsArrivalMultiplier ?? 1.0;
     const ewMult = this.config.ewArrivalMultiplier ?? 1.0;
 

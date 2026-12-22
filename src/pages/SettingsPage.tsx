@@ -184,23 +184,48 @@ export function SettingsPage({
 
           <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
             <label htmlFor="settings-master-volume" className="text-xs font-semibold text-slate-700">
-              Master volume
+              Master volume (up to 150% boost)
             </label>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <input
                 id="settings-master-volume"
                 type="range"
+                data-sound="none"
                 min={0}
-                max={100}
+                max={150}
                 step={5}
                 value={sound.enabled ? Math.round(sound.volume * 100) : 0}
                 onChange={(e) => sound.setVolume(Number(e.target.value) / 100)}
                 aria-label="Master sound volume"
-                className="h-1.5 w-40 cursor-pointer accent-teal-600 sm:w-52"
+                style={{
+                  ['--slider-pct' as string]: `${sound.enabled ? Math.min(100, (sound.volume / 1.5) * 100) : 0}%`,
+                  ['--slider-fill' as string]: sound.enabled && sound.volume > 1.0 ? '#ea580c' : '#0d9488',
+                  ['--slider-fill-end' as string]: sound.enabled && sound.volume > 1.0 ? '#f59e0b' : '#06b6d4',
+                }}
+                className="traffiq-slider w-40 sm:w-52"
               />
-              <span className="w-9 text-right font-mono text-xs font-semibold tabular-nums text-slate-800">
+              <span className={`w-11 text-right font-mono text-xs font-bold tabular-nums ${sound.enabled && sound.volume > 1.0 ? 'text-amber-700' : 'text-slate-800'}`}>
                 {sound.enabled ? `${Math.round(sound.volume * 100)}%` : '0%'}
               </span>
+              <div className="flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5">
+                {[50, 100, 150].map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    data-sound="none"
+                    onClick={() => sound.setVolume(val / 100)}
+                    className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold transition-colors cursor-pointer ${
+                      sound.enabled && Math.abs(Math.round(sound.volume * 100) - val) <= 2
+                        ? val === 150
+                          ? 'bg-amber-500 text-white'
+                          : 'bg-teal-600 text-white'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    {val}%
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -250,15 +275,21 @@ export function SettingsPage({
                 <input
                   id="settings-music-volume"
                   type="range"
+                  data-sound="none"
                   min={0}
-                  max={100}
+                  max={150}
                   step={5}
                   value={settings.musicEnabled !== false ? Math.round((settings.musicVolume ?? 0.45) * 100) : 0}
                   onChange={(e) => sound.setMusicVolume(Number(e.target.value) / 100)}
                   aria-label="Background music volume"
-                  className="h-1.5 w-36 cursor-pointer accent-blue-600 sm:w-44"
+                  style={{
+                    ['--slider-pct' as string]: `${settings.musicEnabled !== false ? Math.min(100, ((settings.musicVolume ?? 0.45) / 1.5) * 100) : 0}%`,
+                    ['--slider-fill' as string]: '#2563eb',
+                    ['--slider-fill-end' as string]: '#38bdf8',
+                  }}
+                  className="traffiq-slider w-36 sm:w-44"
                 />
-                <span className="w-8 text-right font-mono text-[11px] font-semibold tabular-nums text-slate-700">
+                <span className="w-10 text-right font-mono text-[11px] font-bold tabular-nums text-slate-700">
                   {settings.musicEnabled !== false ? `${Math.round((settings.musicVolume ?? 0.45) * 100)}%` : '0%'}
                 </span>
                 <button

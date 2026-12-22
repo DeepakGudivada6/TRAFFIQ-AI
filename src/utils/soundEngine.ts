@@ -52,7 +52,7 @@ export function emergencyCategorySound(
 }
 
 const MAX_CONCURRENT_VOICES = 3;
-const BASE_MASTER_VOLUME = 0.28;
+const BASE_MASTER_VOLUME = 0.62;
 
 interface AudioWindow extends Window {
   AudioContext?: typeof AudioContext;
@@ -284,171 +284,181 @@ function scheduleHornPulse(
 function scheduleSound(ctx: BaseAudioContext, dest: AudioNode, id: SoundEffectId, t = 0) {
   switch (id) {
     case 'click':
-      // Soft velvet-glass tap (clean, gentle, zero harsh click)
+      // Soft studio wood-glass tap (warm, gentle, zero harsh click even at 150%)
       createToneEnvelope(ctx, dest, {
         type: 'sine',
-        startFreq: 520,
-        endFreq: 380,
+        startFreq: 494,
+        endFreq: 370,
         startTime: t,
-        duration: 0.068,
-        gain: 0.24,
-        attack: 0.006,
-        filterFreq: 1600,
+        duration: 0.072,
+        gain: 0.2,
+        attack: 0.008,
+        filterFreq: 1380,
       });
       createToneEnvelope(ctx, dest, {
         type: 'sine',
-        startFreq: 1040,
-        endFreq: 760,
+        startFreq: 988,
+        endFreq: 740,
         startTime: t,
-        duration: 0.04,
-        gain: 0.06,
-        attack: 0.004,
+        duration: 0.045,
+        gain: 0.042,
+        attack: 0.006,
+        filterFreq: 1550,
       });
       break;
 
     case 'nav':
-      // Smooth airy rising fifth transition (G4 -> D5 shimmer)
+      // Silky airy rising fifth transition (G4 -> D5 warm shimmer)
       createToneEnvelope(ctx, dest, {
         type: 'sine',
         startFreq: 392,
         endFreq: 523.25,
         startTime: t,
-        duration: 0.16,
-        gain: 0.2,
-        attack: 0.022,
-        filterFreq: 1650,
+        duration: 0.18,
+        gain: 0.17,
+        attack: 0.026,
+        filterFreq: 1450,
       });
       createToneEnvelope(ctx, dest, {
         type: 'sine',
         startFreq: 587.33,
         endFreq: 783.99,
-        startTime: t + 0.03,
-        duration: 0.15,
-        gain: 0.075,
-        attack: 0.024,
-        filterFreq: 1850,
+        startTime: t + 0.032,
+        duration: 0.16,
+        gain: 0.06,
+        attack: 0.028,
+        filterFreq: 1620,
       });
       break;
 
     case 'aiProcess':
-      // Calm breathing harmonic chord (D4-A4-E5, gentle, non-looping)
+      // Calm breathing harmonic chord (D4-A4-E5, velvet pad)
       createToneEnvelope(ctx, dest, {
         type: 'sine',
         startFreq: 293.66,
         endFreq: 329.63,
         startTime: t,
-        duration: 0.52,
-        gain: 0.13,
-        attack: 0.11,
-        filterFreq: 1050,
+        duration: 0.56,
+        gain: 0.12,
+        attack: 0.13,
+        filterFreq: 980,
       });
       createToneEnvelope(ctx, dest, {
         type: 'sine',
         startFreq: 440,
         endFreq: 493.88,
-        startTime: t + 0.055,
-        duration: 0.46,
-        gain: 0.095,
-        attack: 0.11,
-        filterFreq: 1300,
+        startTime: t + 0.06,
+        duration: 0.5,
+        gain: 0.085,
+        attack: 0.13,
+        filterFreq: 1180,
       });
       createToneEnvelope(ctx, dest, {
         type: 'sine',
         startFreq: 659.25,
         endFreq: 739.99,
-        startTime: t + 0.11,
-        duration: 0.38,
-        gain: 0.05,
-        attack: 0.1,
-        filterFreq: 1550,
+        startTime: t + 0.12,
+        duration: 0.42,
+        gain: 0.042,
+        attack: 0.12,
+        filterFreq: 1380,
       });
       break;
 
     case 'success':
-      // Warm pleasant two-note confirmation chime (E5 -> B5)
+      // Warm acoustic two-note confirmation marimba chime (E5 -> B5)
       createToneEnvelope(ctx, dest, {
         type: 'sine',
         startFreq: 659.25,
         startTime: t,
-        duration: 0.19,
-        gain: 0.22,
-        attack: 0.012,
-        filterFreq: 2400,
+        duration: 0.21,
+        gain: 0.18,
+        attack: 0.014,
+        filterFreq: 1950,
       });
       createToneEnvelope(ctx, dest, {
         type: 'sine',
         startFreq: 987.77,
         startTime: t + 0.095,
-        duration: 0.27,
-        gain: 0.2,
-        attack: 0.014,
-        filterFreq: 2700,
+        duration: 0.3,
+        gain: 0.16,
+        attack: 0.016,
+        filterFreq: 2150,
+      });
+      createToneEnvelope(ctx, dest, {
+        type: 'sine',
+        startFreq: 1318.5,
+        startTime: t + 0.095,
+        duration: 0.22,
+        gain: 0.04,
+        attack: 0.018,
+        filterFreq: 2100,
       });
       break;
 
     case 'error':
-      // Soft muted low alert (A3 -> F3, gentle, never alarming)
+      // Warm muted low alert (A3 -> F3, soft, never alarming)
       createToneEnvelope(ctx, dest, {
         type: 'triangle',
         startFreq: 220,
         endFreq: 196,
         startTime: t,
-        duration: 0.14,
-        gain: 0.24,
-        attack: 0.014,
-        filterFreq: 520,
+        duration: 0.15,
+        gain: 0.2,
+        attack: 0.018,
+        filterFreq: 460,
       });
       createToneEnvelope(ctx, dest, {
         type: 'triangle',
         startFreq: 174.61,
         endFreq: 155.56,
-        startTime: t + 0.11,
-        duration: 0.19,
-        gain: 0.2,
-        attack: 0.014,
-        filterFreq: 460,
+        startTime: t + 0.115,
+        duration: 0.21,
+        gain: 0.17,
+        attack: 0.018,
+        filterFreq: 420,
       });
       break;
 
     case 'toggleOn':
-      // Soft crisp rising snap
+      // Soft rounded rising tactile chime
       createToneEnvelope(ctx, dest, {
         type: 'sine',
-        startFreq: 620,
-        endFreq: 980,
+        startFreq: 560,
+        endFreq: 880,
         startTime: t,
-        duration: 0.058,
-        gain: 0.2,
-        attack: 0.005,
-        filterFreq: 2100,
-      });
-      break;
-
-    case 'toggleOff':
-      // Soft crisp falling snap
-      createToneEnvelope(ctx, dest, {
-        type: 'sine',
-        startFreq: 740,
-        endFreq: 460,
-        startTime: t,
-        duration: 0.058,
-        gain: 0.18,
-        attack: 0.005,
+        duration: 0.068,
+        gain: 0.17,
+        attack: 0.007,
         filterFreq: 1750,
       });
       break;
 
-    case 'card':
-      // Gentle rounded marimba-like pop
+    case 'toggleOff':
+      // Soft rounded falling tactile settle
       createToneEnvelope(ctx, dest, {
         type: 'sine',
-        startFreq: 460,
-        endFreq: 690,
+        startFreq: 690,
+        endFreq: 430,
         startTime: t,
-        duration: 0.075,
-        gain: 0.18,
-        attack: 0.008,
-        filterFreq: 1850,
+        duration: 0.068,
+        gain: 0.15,
+        attack: 0.007,
+        filterFreq: 1480,
+      });
+      break;
+
+    case 'card':
+      // Warm rounded marimba-like tap
+      createToneEnvelope(ctx, dest, {
+        type: 'sine',
+        startFreq: 440,
+        endFreq: 660,
+        startTime: t,
+        duration: 0.082,
+        gain: 0.15,
+        attack: 0.01,
+        filterFreq: 1550,
       });
       break;
 
@@ -459,10 +469,10 @@ function scheduleSound(ctx: BaseAudioContext, dest: AudioNode, id: SoundEffectId
         startFreq: 440,
         endFreq: 659.25,
         startTime: t,
-        duration: 0.18,
-        gain: 0.18,
-        attack: 0.02,
-        filterFreq: 1700,
+        duration: 0.21,
+        gain: 0.15,
+        attack: 0.025,
+        filterFreq: 1480,
       });
       break;
 
@@ -473,60 +483,60 @@ function scheduleSound(ctx: BaseAudioContext, dest: AudioNode, id: SoundEffectId
         startFreq: 659.25,
         endFreq: 440,
         startTime: t,
-        duration: 0.16,
-        gain: 0.16,
-        attack: 0.018,
-        filterFreq: 1450,
+        duration: 0.19,
+        gain: 0.135,
+        attack: 0.022,
+        filterFreq: 1280,
       });
       break;
 
     case 'submit':
-      // Crisp pleasant double chime (D5 -> A5)
+      // Crisp warm double chime (D5 -> A5)
       createToneEnvelope(ctx, dest, {
         type: 'sine',
         startFreq: 587.33,
         startTime: t,
-        duration: 0.11,
-        gain: 0.2,
-        attack: 0.009,
-        filterFreq: 2100,
+        duration: 0.13,
+        gain: 0.17,
+        attack: 0.011,
+        filterFreq: 1850,
       });
       createToneEnvelope(ctx, dest, {
         type: 'sine',
         startFreq: 880,
         startTime: t + 0.075,
-        duration: 0.17,
-        gain: 0.19,
-        attack: 0.01,
-        filterFreq: 2400,
+        duration: 0.2,
+        gain: 0.16,
+        attack: 0.012,
+        filterFreq: 2050,
       });
       break;
 
     case 'select':
-      // Crisp soft dropdown selection tick (glassy wooden blip)
+      // Soft wooden-glass dropdown tick
       createToneEnvelope(ctx, dest, {
         type: 'sine',
-        startFreq: 580,
-        endFreq: 720,
+        startFreq: 540,
+        endFreq: 680,
         startTime: t,
-        duration: 0.056,
-        gain: 0.16,
-        attack: 0.005,
-        filterFreq: 2100,
+        duration: 0.064,
+        gain: 0.135,
+        attack: 0.007,
+        filterFreq: 1680,
       });
       break;
 
     case 'sliderTick':
-      // Whisper-quiet mechanical detent tick while adjusting range sliders
+      // Whisper-quiet soft mechanical detent tick
       createToneEnvelope(ctx, dest, {
         type: 'sine',
-        startFreq: 840,
-        endFreq: 690,
+        startFreq: 760,
+        endFreq: 620,
         startTime: t,
-        duration: 0.026,
-        gain: 0.085,
-        attack: 0.003,
-        filterFreq: 1900,
+        duration: 0.03,
+        gain: 0.065,
+        attack: 0.005,
+        filterFreq: 1500,
       });
       break;
 
@@ -536,19 +546,19 @@ function scheduleSound(ctx: BaseAudioContext, dest: AudioNode, id: SoundEffectId
         type: 'sine',
         startFreq: 1046.5,
         startTime: t,
-        duration: 0.095,
-        gain: 0.085,
-        attack: 0.008,
-        filterFreq: 2200,
+        duration: 0.105,
+        gain: 0.07,
+        attack: 0.01,
+        filterFreq: 1900,
       });
       createToneEnvelope(ctx, dest, {
         type: 'sine',
         startFreq: 1318.5,
-        startTime: t + 0.11,
-        duration: 0.115,
-        gain: 0.075,
-        attack: 0.008,
-        filterFreq: 2400,
+        startTime: t + 0.115,
+        duration: 0.13,
+        gain: 0.06,
+        attack: 0.01,
+        filterFreq: 2050,
       });
       break;
 
@@ -869,13 +879,13 @@ class SoundEngine {
   }
 
   public setVolume(next: number) {
-    const clamped = Number.isFinite(next) ? Math.max(0, Math.min(1, next)) : 0.85;
+    const clamped = Number.isFinite(next) ? Math.max(0, Math.min(1.5, next)) : 1.0;
     this.volume = clamped;
     if (this.ctx && this.masterGain) {
       this.masterGain.gain.setTargetAtTime(
         BASE_MASTER_VOLUME * clamped,
         this.ctx.currentTime,
-        0.035,
+        0.03,
       );
     }
   }
@@ -907,11 +917,11 @@ class SoundEngine {
     try {
       const ctx = new Ctx();
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-16, ctx.currentTime);
-      compressor.knee.setValueAtTime(18, ctx.currentTime);
-      compressor.ratio.setValueAtTime(4, ctx.currentTime);
-      compressor.attack.setValueAtTime(0.008, ctx.currentTime);
-      compressor.release.setValueAtTime(0.16, ctx.currentTime);
+      compressor.threshold.setValueAtTime(-9, ctx.currentTime);
+      compressor.knee.setValueAtTime(10, ctx.currentTime);
+      compressor.ratio.setValueAtTime(6, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.004, ctx.currentTime);
+      compressor.release.setValueAtTime(0.14, ctx.currentTime);
 
       const master = ctx.createGain();
       master.gain.setValueAtTime(BASE_MASTER_VOLUME * this.volume, ctx.currentTime);
@@ -1009,14 +1019,14 @@ class SoundEngine {
       noiseGain.connect(busGain);
       noiseSrc.start();
 
-      // Whisper-quiet warm distant engine purr
+      // Whisper-quiet warm distant engine hum (triangle avoids harsh sawtooth buzz)
       const engineOsc = ctx.createOscillator();
-      engineOsc.type = 'sawtooth';
-      engineOsc.frequency.setValueAtTime(58, ctx.currentTime);
+      engineOsc.type = 'triangle';
+      engineOsc.frequency.setValueAtTime(54, ctx.currentTime);
 
       const engineFilter = ctx.createBiquadFilter();
       engineFilter.type = 'lowpass';
-      engineFilter.frequency.setValueAtTime(125, ctx.currentTime);
+      engineFilter.frequency.setValueAtTime(96, ctx.currentTime);
 
       const engineGain = ctx.createGain();
       engineGain.gain.setValueAtTime(0.0001, ctx.currentTime);
@@ -1054,11 +1064,11 @@ class SoundEngine {
       return;
     }
 
-    this.ambient.busGain.gain.setTargetAtTime(0.65, now, 0.35);
-    this.ambient.noiseGain.gain.setTargetAtTime(0.075 * densityFactor, now, 0.4);
-    this.ambient.noiseFilter.frequency.setTargetAtTime(220 + 210 * speedFactor, now, 0.45);
-    this.ambient.engineGain.gain.setTargetAtTime(0.042 * densityFactor * speedFactor, now, 0.4);
-    this.ambient.engineOsc.frequency.setTargetAtTime(52 + 24 * speedFactor, now, 0.45);
+    this.ambient.busGain.gain.setTargetAtTime(0.58, now, 0.38);
+    this.ambient.noiseGain.gain.setTargetAtTime(0.062 * densityFactor, now, 0.45);
+    this.ambient.noiseFilter.frequency.setTargetAtTime(210 + 140 * speedFactor, now, 0.5);
+    this.ambient.engineGain.gain.setTargetAtTime(0.03 * densityFactor * speedFactor, now, 0.45);
+    this.ambient.engineOsc.frequency.setTargetAtTime(48 + 20 * speedFactor, now, 0.5);
   }
 
   /** Called only while the 3D Traffic Simulation view is mounted. */

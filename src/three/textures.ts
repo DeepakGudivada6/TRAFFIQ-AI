@@ -542,17 +542,38 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
 /**
  * Procedural realistic atmospheric sky dome texture (equirectangular-like vertical gradient + wispy clouds)
  */
-export function createSkyDomeTexture(mood: 'daylight' | 'dusk'): THREE.CanvasTexture {
+export type SkyMood = 'golden' | 'daylight' | 'dusk' | 'night';
+
+/**
+ * Procedural realistic atmospheric sky dome texture (equirectangular-like vertical gradient + wispy clouds)
+ * Supports GTA-inspired Golden Hour, crisp Daylight, vibrant Dusk, and metropolitan Night.
+ */
+export function createSkyDomeTexture(mood: SkyMood): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(1024, 512);
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  if (mood === 'dusk') {
-    grad.addColorStop(0, '#0a1428');
-    grad.addColorStop(0.32, '#142848');
-    grad.addColorStop(0.49, '#3a4b73');
-    grad.addColorStop(0.56, '#b86f54');
-    grad.addColorStop(0.61, '#e6a063');
-    grad.addColorStop(0.66, '#3a4259');
-    grad.addColorStop(1, '#121926');
+  if (mood === 'night') {
+    grad.addColorStop(0, '#040814');
+    grad.addColorStop(0.36, '#09142a');
+    grad.addColorStop(0.52, '#132442');
+    grad.addColorStop(0.59, '#243554');
+    grad.addColorStop(0.65, '#192438');
+    grad.addColorStop(1, '#070b14');
+  } else if (mood === 'dusk') {
+    grad.addColorStop(0, '#10183a');
+    grad.addColorStop(0.28, '#28366a');
+    grad.addColorStop(0.46, '#6f487a');
+    grad.addColorStop(0.55, '#db6b68');
+    grad.addColorStop(0.61, '#f4a261');
+    grad.addColorStop(0.67, '#433857');
+    grad.addColorStop(1, '#14172a');
+  } else if (mood === 'golden') {
+    grad.addColorStop(0, '#1c6ea4');
+    grad.addColorStop(0.26, '#39a0ca');
+    grad.addColorStop(0.45, '#86cbe0');
+    grad.addColorStop(0.54, '#f9c79b');
+    grad.addColorStop(0.6, '#ffab73');
+    grad.addColorStop(0.66, '#d9b59d');
+    grad.addColorStop(1, '#859ab0');
   } else {
     grad.addColorStop(0, '#2a6bb5');
     grad.addColorStop(0.28, '#5a9be0');
@@ -564,18 +585,42 @@ export function createSkyDomeTexture(mood: 'daylight' | 'dusk'): THREE.CanvasTex
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1024, 512);
 
+  // Subtle twinkling stars at night
+  if (mood === 'night') {
+    const starRand = makeSeededRand(9907);
+    for (let i = 0; i < 220; i++) {
+      const sx = starRand() * 1024;
+      const sy = starRand() * 235;
+      const sr = starRand() > 0.86 ? 1.5 : 0.85;
+      ctx.fillStyle = `rgba(235, 244, 255, ${0.35 + starRand() * 0.6})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   // Subtle realistic high-altitude wispy clouds
-  const rand = makeSeededRand(mood === 'dusk' ? 8841 : 3319);
-  for (let i = 0; i < 42; i++) {
+  const rand = makeSeededRand(
+    mood === 'dusk' ? 8841 : mood === 'golden' ? 6271 : mood === 'night' ? 4411 : 3319,
+  );
+  const cloudCount = mood === 'night' ? 18 : 48;
+  for (let i = 0; i < cloudCount; i++) {
     const cx = rand() * 1024;
-    const cy = 95 + rand() * 165;
-    const rx = 45 + rand() * 120;
-    const ry = 6 + rand() * 18;
+    const cy = 92 + rand() * 172;
+    const rx = 48 + rand() * 128;
+    const ry = 6 + rand() * 19;
     const cg = ctx.createRadialGradient(cx, cy, 2, cx, cy, rx);
-    if (mood === 'dusk') {
-      cg.addColorStop(0, 'rgba(255, 194, 138, 0.24)');
-      cg.addColorStop(0.5, 'rgba(182, 118, 128, 0.12)');
+    if (mood === 'night') {
+      cg.addColorStop(0, 'rgba(62, 82, 118, 0.22)');
+      cg.addColorStop(1, 'rgba(30, 42, 68, 0)');
+    } else if (mood === 'dusk') {
+      cg.addColorStop(0, 'rgba(255, 198, 152, 0.34)');
+      cg.addColorStop(0.48, 'rgba(210, 110, 138, 0.18)');
       cg.addColorStop(1, 'rgba(182, 118, 128, 0)');
+    } else if (mood === 'golden') {
+      cg.addColorStop(0, 'rgba(255, 236, 206, 0.44)');
+      cg.addColorStop(0.5, 'rgba(255, 188, 146, 0.2)');
+      cg.addColorStop(1, 'rgba(255, 188, 146, 0)');
     } else {
       cg.addColorStop(0, 'rgba(255, 255, 255, 0.36)');
       cg.addColorStop(0.5, 'rgba(241, 248, 255, 0.16)');
@@ -591,15 +636,40 @@ export function createSkyDomeTexture(mood: 'daylight' | 'dusk'): THREE.CanvasTex
     ctx.restore();
   }
 
-  // Subtle soft solar glow disc
-  const sunX = mood === 'dusk' ? 760 : 690;
-  const sunY = mood === 'dusk' ? 286 : 165;
-  const sg = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 95);
-  sg.addColorStop(0, mood === 'dusk' ? 'rgba(255, 232, 178, 0.92)' : 'rgba(255, 252, 235, 0.85)');
-  sg.addColorStop(0.25, mood === 'dusk' ? 'rgba(255, 180, 108, 0.42)' : 'rgba(255, 244, 214, 0.25)');
-  sg.addColorStop(1, 'rgba(255, 220, 160, 0)');
-  ctx.fillStyle = sg;
-  ctx.fillRect(sunX - 100, sunY - 100, 200, 200);
+  // Solar / lunar glow disc
+  if (mood === 'night') {
+    const mx = 740;
+    const my = 112;
+    const mg = ctx.createRadialGradient(mx, my, 4, mx, my, 58);
+    mg.addColorStop(0, 'rgba(226, 238, 255, 0.9)');
+    mg.addColorStop(0.3, 'rgba(148, 184, 238, 0.28)');
+    mg.addColorStop(1, 'rgba(120, 160, 220, 0)');
+    ctx.fillStyle = mg;
+    ctx.fillRect(mx - 64, my - 64, 128, 128);
+  } else {
+    const sunX = mood === 'dusk' ? 765 : mood === 'golden' ? 730 : 690;
+    const sunY = mood === 'dusk' ? 286 : mood === 'golden' ? 268 : 165;
+    const sg = ctx.createRadialGradient(sunX, sunY, 5, sunX, sunY, mood === 'golden' ? 130 : 100);
+    sg.addColorStop(
+      0,
+      mood === 'golden'
+        ? 'rgba(255, 245, 212, 0.98)'
+        : mood === 'dusk'
+          ? 'rgba(255, 226, 172, 0.94)'
+          : 'rgba(255, 252, 235, 0.85)',
+    );
+    sg.addColorStop(
+      0.28,
+      mood === 'golden'
+        ? 'rgba(255, 186, 118, 0.52)'
+        : mood === 'dusk'
+          ? 'rgba(255, 148, 108, 0.44)'
+          : 'rgba(255, 244, 214, 0.25)',
+    );
+    sg.addColorStop(1, 'rgba(255, 210, 150, 0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(sunX - 140, sunY - 140, 280, 280);
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -794,6 +864,208 @@ export function createShopSignTexture(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, 260, 44);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** Realistic Indian NH-65 green reflective overhead highway directional gantry sign */
+export function createHighwayGantryTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(1024, 192);
+  ctx.fillStyle = '#0d5e3d';
+  ctx.fillRect(0, 0, 1024, 192);
+
+  // Crisp outer white reflective border
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 1004, 172);
+
+  // Vertical lane dividers
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(342, 24, 3, 144);
+  ctx.fillRect(682, 24, 3, 144);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Left lane
+  ctx.fillStyle = '#fde047';
+  ctx.font = 'bold 28px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('NH-65', 176, 56);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('← BENZ CIRCLE', 176, 114);
+
+  // Center lane
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 38px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('↑ MG ROAD', 512, 74);
+  ctx.font = 'bold 26px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#bbf7d0';
+  ctx.fillText('CITY CENTER · 2 KM', 512, 128);
+
+  // Right lane
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('AIRPORT →', 852, 78);
+  ctx.font = 'bold 24px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#fde047';
+  ctx.fillText('12 KM · EXPRESSWAY', 852, 128);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** Realistic Hospital medical fascia with red cross emblem */
+export function createHospitalCrossTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 112);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 512, 112);
+  ctx.fillStyle = '#0d9488';
+  ctx.fillRect(0, 98, 512, 14);
+
+  // Red cross badge
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(36, 22, 20, 62);
+  ctx.fillRect(15, 43, 62, 20);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 36px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('APEX HOSPITAL', 98, 42);
+  ctx.fillStyle = '#dc2626';
+  ctx.font = 'bold 19px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('24×7 EMERGENCY · TRAUMA CARE', 98, 76);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** Indian Petrol Pump / EV Station canopy fascia texture */
+export function createPetrolCanopyTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 96);
+  ctx.fillStyle = '#1e3a8a';
+  ctx.fillRect(0, 0, 512, 96);
+  ctx.fillStyle = '#ef4444';
+  ctx.fillRect(0, 0, 512, 18);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, 82, 512, 14);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('FUEL 24×7  ·  EV CHARGE', 256, 50);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** Grand Shopping Mall & IMAX Multiplex illuminated fascia */
+export function createMallSignTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 112);
+  const g = ctx.createLinearGradient(0, 0, 512, 112);
+  g.addColorStop(0, '#0f172a');
+  g.addColorStop(1, '#1e3a5f');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 112);
+  ctx.fillStyle = '#0d9488';
+  ctx.fillRect(0, 0, 512, 10);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(0, 102, 512, 10);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 40px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('NEXUS MALL  ·  IMAX', 256, 46);
+  ctx.fillStyle = '#bae6fd';
+  ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('SHOPPING · CINEMA · FOOD COURT', 256, 82);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** City Fire & Rescue Station 1 fascia sign */
+export function createFireStationSignTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 96);
+  ctx.fillStyle = '#7f1d1d';
+  ctx.fillRect(0, 0, 512, 96);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, 0, 512, 10);
+  ctx.fillRect(0, 86, 512, 10);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('FIRE & RESCUE  ·  STN 1', 256, 42);
+  ctx.fillStyle = '#fde047';
+  ctx.font = 'bold 16px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('EMERGENCY RESPONSE · 101', 256, 70);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** Corner Plaza Cafe, Bakery & Bank streetfront fascia */
+export function createCafeSignTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 96);
+  ctx.fillStyle = '#fffbf5';
+  ctx.fillRect(0, 0, 512, 96);
+  ctx.fillStyle = '#b45309';
+  ctx.fillRect(0, 84, 512, 12);
+  ctx.fillStyle = '#0f766e';
+  ctx.fillRect(0, 0, 512, 10);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 32px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('CITY CAFE · BANK', 256, 46);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** Architectural Grand City Hotel slate, bronze, and teal fascia sign */
+export function createHotelSignTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 112);
+  const g = ctx.createLinearGradient(0, 0, 512, 112);
+  g.addColorStop(0, '#0f172a');
+  g.addColorStop(0.55, '#1e293b');
+  g.addColorStop(1, '#115e59');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 112);
+  ctx.fillStyle = '#0d9488';
+  ctx.fillRect(0, 0, 512, 8);
+  ctx.fillStyle = '#c89d66';
+  ctx.fillRect(0, 104, 512, 8);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 38px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GRAND CITY HOTEL', 256, 46);
+  ctx.fillStyle = '#e2c799';
+  ctx.font = '600 17px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('BUSINESS SUITES  ·  ROOFTOP DINING', 256, 82);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

@@ -62,22 +62,32 @@ export function OverviewPage({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="animate-fade-up space-y-6">
       {/* Live synchronized engine snapshot bar */}
-      <section className="panel-surface flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-          <span className="font-display font-bold text-slate-900">
+      <section className="panel-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl border-l-4 border-l-teal-500 px-5 py-3.5 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+          <span className="inline-flex items-center gap-2 font-display font-bold text-slate-900">
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 rounded-full ${
+                sim.runState === 'running'
+                  ? 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.18)]'
+                  : 'bg-amber-500 shadow-[0_0_0_3px_rgba(245,158,11,0.18)]'
+              }`}
+            />
             Live Simulation Engine
           </span>
+          <span className="hidden h-3.5 w-px bg-slate-200 sm:inline-block" aria-hidden="true" />
           <span className="font-mono tabular-nums text-slate-600">
             t={sim.metrics.simTimeSec.toFixed(1)}s
           </span>
           <span className="font-mono tabular-nums text-slate-700">
             {sim.metrics.activeVehicles} active · {sim.metrics.queuedVehicles} queued
           </span>
-          <span className="font-mono tabular-nums text-teal-700">
+          <span className="font-mono tabular-nums font-medium text-teal-700">
             avg wait {sim.metrics.avgWaitSec}s · {sim.metrics.throughputPerHour} v/h
           </span>
+          <span className="hidden h-3.5 w-px bg-slate-200 md:inline-block" aria-hidden="true" />
           <span className="font-mono text-[11px] text-slate-600">
             INT-A:{' '}
             <strong className={signalColorClass(sim.metrics.intersections.INT_A.nsPhase)}>
@@ -92,7 +102,7 @@ export function OverviewPage({
             <button
               type="button"
               onClick={() => onNavigate('emergency')}
-              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
             >
               <Siren className="h-3 w-3" aria-hidden="true" />
               {sim.metrics.activeEmergencyCount} emergency active
@@ -102,7 +112,7 @@ export function OverviewPage({
         <button
           type="button"
           onClick={() => onNavigate('simulation')}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800 cursor-pointer whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700 transition-colors hover:bg-teal-100 hover:text-teal-800 cursor-pointer whitespace-nowrap"
         >
           <span>Open 3D View</span>
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

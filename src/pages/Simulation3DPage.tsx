@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Crosshair,
   Footprints,
+  Gamepad2,
   Moon,
   Pause,
   Play,
@@ -13,8 +14,8 @@ import {
   ShieldCheck,
   Siren,
   Sun,
-  Volume2,
-  VolumeX,
+  Sunrise,
+  Sunset,
 } from 'lucide-react';
 import {
   TrafficNetworkSceneController,
@@ -39,11 +40,11 @@ import {
 import type { LaneIndex } from '../simulation/network';
 import { INTRO_FALLBACK_IMAGE } from '../data/mediaAssets';
 import { useTrafficSimulation } from '../context/TrafficSimulationContext';
-import { useSound } from '../context/SoundContext';
 import type { CvToSimPayload } from '../types/cv';
 import type { EmergencyCategory } from '../types/traffic';
 import { detectWebGLSupport, signalColorClass } from '../utils/formatters';
 import { soundEngine } from '../utils/soundEngine';
+import { SoundMixerBar } from '../components/ui/SoundMixerBar';
 
 interface Simulation3DPageProps {
   defaultSpeedMultiplier?: number;
@@ -125,14 +126,6 @@ export function Simulation3DPage({
   const maxGreen = sim.maxGreen;
   const selectedInt = sim.selectedIntersection;
   const setSelectedInt = sim.setSelectedIntersection;
-  const {
-    enabled: soundEnabled,
-    toggleEnabled: toggleSound,
-    volume: soundVolume,
-    setVolume: setSoundVolume,
-    sirensEnabled,
-    setSirensEnabled,
-  } = useSound();
 
   const [vehicleRows, setVehicleRows] = useState<VehicleRow[]>(() =>
     sim.vehicles.slice(0, 28).map((v) => ({
@@ -149,7 +142,7 @@ export function Simulation3DPage({
   );
   const [seedInput, setSeedInput] = useState(String(sim.seed));
   const [preset, setPreset] = useState<NetworkCameraPreset>('corridor');
-  const [lighting, setLighting] = useState<NetworkLightingMood>('daylight');
+  const [lighting, setLighting] = useState<NetworkLightingMood>('golden');
   const [localQuality, setLocalQuality] = useState<NetworkRenderQuality>(renderQuality);
   const [dockOpen, setDockOpen] = useState(true);
   const [dockTab, setDockTab] = useState<DockTab>('controls');
@@ -192,6 +185,9 @@ export function Simulation3DPage({
       sim.engine,
       localQuality,
     );
+    controller.setOnFreeFlyActivate(() => {
+      setPreset('fly');
+    });
     controllerRef.current = controller;
 
     const onKey = (e: KeyboardEvent) => {
@@ -384,8 +380,7 @@ export function Simulation3DPage({
     sim.updateConfig({ maxGreenSec: nextMax });
   };
 
-  const toggleLighting = () => {
-    const next: NetworkLightingMood = lighting === 'daylight' ? 'dusk' : 'daylight';
+  const handleLightingMood = (next: NetworkLightingMood) => {
     setLighting(next);
     controllerRef.current?.setLightingMood(next);
   };
@@ -542,6 +537,8 @@ export function Simulation3DPage({
             <span aria-hidden="true">·</span>
             <span>Queue {metrics.queuedVehicles}</span>
             <span aria-hidden="true">·</span>
+            <span>Cap {metrics.activeVehicles}/{Math.round(118 * density)}</span>
+            <span aria-hidden="true">·</span>
             <span>Avg wait {metrics.avgWaitSec}s</span>
             <span aria-hidden="true">·</span>
             <span>Flow {metrics.throughputPerHour} veh/hr</span>
@@ -599,6 +596,14 @@ export function Simulation3DPage({
               </>
             )}
           </button>
+
+          <span
+            className="hidden items-center gap-1.5 rounded-md border border-slate-200 bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-slate-600 shadow-sm md:inline-flex"
+            title="Roblox Studio-style free-fly camera controls"
+          >
+            <Gamepad2 className="h-3.5 w-3.5 text-teal-600" aria-hidden="true" />
+            <span>WASD Move · RMB Look · Q/E Up/Down · Shift Fast · R Reset</span>
+          </span>
 
           {dockOpen && (
             <div className="flex items-center rounded-md border border-slate-200 bg-white/95 p-0.5 shadow-sm">
@@ -690,6 +695,7 @@ export function Simulation3DPage({
                 {(
                   [
                     ['corridor', 'Corridor'],
+                    ['fly', 'Free Fly'],
                     ['junction_a', 'INT-A'],
                     ['junction_b', 'INT-B'],
                     ['link', 'Link'],
@@ -726,76 +732,41 @@ export function Simulation3DPage({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <div
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1"
-                  aria-label="Simulation sound controls"
-                >
-                  <button
-                    type="button"
-                    data-sound="none"
-                    onClick={toggleSound}
-                    aria-label={soundEnabled ? 'Mute sound' : 'Unmute sound'}
-                    title={soundEnabled ? 'Mute all audio' : 'Enable audio'}
-                    className={`rounded p-0.5 transition-colors cursor-pointer ${
-                      soundEnabled
-                        ? 'text-teal-700 hover:bg-teal-50'
-                        : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600'
-                    }`}
-                  >
-                    {soundEnabled && soundVolume > 0 ? (
-                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-                  <input
-                    type="range"
-                    data-sound="none"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={soundEnabled ? Math.round(soundVolume * 100) : 0}
-                    onChange={(e) => setSoundVolume(Number(e.target.value) / 100)}
-                    aria-label="Master sound volume"
-                    className="h-1.5 w-16 accent-teal-600 cursor-pointer"
-                  />
-                  <span className="w-7 text-right font-mono text-[10px] font-semibold tabular-nums text-slate-600">
-                    {soundEnabled ? `${Math.round(soundVolume * 100)}%` : 'Off'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSirensEnabled(!sirensEnabled)}
-                    title={
-                      sirensEnabled
-                        ? 'Mute emergency sirens, horns & road ambience'
-                        : 'Enable emergency sirens, horns & road ambience'
-                    }
-                    aria-label={sirensEnabled ? 'Disable sirens and horns' : 'Enable sirens and horns'}
-                    aria-pressed={sirensEnabled}
-                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      sirensEnabled && soundEnabled
-                        ? 'border-rose-200 bg-rose-50 text-rose-700'
-                        : 'border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-700'
-                    }`}
-                  >
-                    <Siren className="h-3 w-3" aria-hidden="true" />
-                    <span className="hidden sm:inline">Sirens</span>
-                  </button>
-                </div>
+                <SoundMixerBar variant="dock" showSirensToggle showQuickSteps />
 
-                <button
-                  type="button"
-                  onClick={toggleLighting}
-                  aria-label={`Switch to ${lighting === 'daylight' ? 'dusk' : 'daylight'} lighting`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-teal-500/50 cursor-pointer whitespace-nowrap"
+                <div
+                  className="inline-flex items-center rounded-lg border border-slate-200 bg-[#EEF3F8] p-0.5"
+                  role="group"
+                  aria-label="Lighting mood"
                 >
-                  {lighting === 'daylight' ? (
-                    <Moon className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
-                  ) : (
-                    <Sun className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
-                  )}
-                  <span>{lighting === 'daylight' ? 'Dusk' : 'Daylight'}</span>
-                </button>
+                  {(
+                    [
+                      ['golden', 'Golden', Sunrise, 'text-amber-600'],
+                      ['daylight', 'Day', Sun, 'text-sky-600'],
+                      ['dusk', 'Dusk', Sunset, 'text-orange-600'],
+                      ['night', 'Night', Moon, 'text-indigo-600'],
+                    ] as const
+                  ).map(([mood, label, MoodIcon, iconTone]) => {
+                    const active = lighting === mood;
+                    return (
+                      <button
+                        key={mood}
+                        type="button"
+                        onClick={() => handleLightingMood(mood)}
+                        aria-pressed={active}
+                        title={`${label} lighting mood`}
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <MoodIcon className={`h-3 w-3 ${active ? iconTone : 'text-slate-400'}`} aria-hidden="true" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
                 <button
                   type="button"
                   onClick={toggleRenderQuality}
@@ -916,12 +887,12 @@ export function Simulation3DPage({
           <div className="pointer-events-auto flex w-full max-w-[1080px] flex-col gap-3 rounded-xl border border-slate-200 bg-white/98 p-3.5 text-xs shadow-xl">
             {/* Row 1: 6 Scenario Presets */}
             <div>
-              <div className="mb-1.5 flex items-center justify-between">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  Scenario Presets
+                  Scenario Presets (6 verified)
                 </span>
                 <span className="text-[11px] text-slate-500">
-                  Applies live to running simulation ({signalMode === 'adaptive' ? 'Adaptive' : 'Fixed-Time'})
+                  Live capacity: <strong className="font-mono text-slate-800">{metrics.activeVehicles}/{Math.round(118 * density)}</strong> · Mode: <strong className="text-slate-800">{signalMode === 'adaptive' ? 'Adaptive' : 'Fixed-Time'}</strong> · Safety: <strong className={metrics.safetyOk ? 'text-emerald-700' : 'text-rose-700'}>{metrics.safetyOk ? 'OK' : `${metrics.safetyIssueCount} issues`}</strong>
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
@@ -933,20 +904,30 @@ export function Simulation3DPage({
                       type="button"
                       onClick={() => handleScenarioPreset(sc.id)}
                       title={sc.description}
-                      className={`rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
                         isActive
-                          ? 'border-teal-500 bg-teal-50 text-teal-900'
-                          : 'border-slate-200 bg-[#F7F9FC] text-slate-700 hover:border-slate-300 hover:bg-slate-100'
+                          ? 'border-teal-500 bg-teal-50 text-teal-900 shadow-2xs'
+                          : 'border-slate-200 bg-[#F7F9FC] text-slate-700 hover:border-teal-300 hover:bg-slate-50'
                       }`}
                     >
-                      <div className="truncate text-[11px] font-semibold">{sc.label}</div>
-                      <div className="font-mono text-[10px] text-slate-500 tabular-nums">
-                        {sc.vehicleArrivalRatePerMin}v/m · {sc.pedestrianArrivalRatePerMin}p/m
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[11px] font-semibold">{sc.label}</span>
+                        {isActive && (
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-teal-600" aria-hidden="true" />
+                        )}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-slate-500 tabular-nums">
+                        {sc.vehicleArrivalRatePerMin}v/m · {sc.pedestrianArrivalRatePerMin}p/m · {Math.round(sc.densityMultiplier * 100)}%
                       </div>
                     </button>
                   );
                 })}
               </div>
+              {activeScenarioDef && (
+                <p className="mt-1.5 rounded-md border border-slate-100 bg-[#F7F9FC] px-2.5 py-1 text-[10px] text-slate-600">
+                  <strong className="text-slate-800">{activeScenarioDef.label}:</strong> {activeScenarioDef.description}
+                </p>
+              )}
             </div>
 
             {/* Row 2: Lane Management | Pedestrian Request | Emergency Dispatch */}

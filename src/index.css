@@ -19,16 +19,18 @@
 @layer base {
   html {
     color-scheme: light;
-    background-color: #f4f7fb;
+    background-color: #f3f6fa;
     background-image:
-      radial-gradient(ellipse 90% 420px at 50% -120px, rgba(14, 165, 233, 0.08), transparent 70%),
-      radial-gradient(ellipse 65% 340px at 90% -80px, rgba(13, 148, 136, 0.06), transparent 65%);
+      radial-gradient(ellipse 95% 480px at 18% -140px, rgba(13, 148, 136, 0.09), transparent 68%),
+      radial-gradient(ellipse 80% 420px at 88% -120px, rgba(37, 99, 235, 0.08), transparent 68%),
+      linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
     background-attachment: fixed;
     color: #0f172a;
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   h1,
@@ -86,14 +88,14 @@
   background: rgba(15, 23, 42, 0.45);
 }
 
-/* Elevated crisp white command-center surface */
+/* Elevated crisp porcelain command-center surface */
 .panel-surface {
-  background: linear-gradient(180deg, #ffffff 0%, #fcfdff 100%);
-  border: 1px solid rgba(226, 232, 240, 0.92);
+  background: linear-gradient(180deg, #ffffff 0%, #fafcff 100%);
+  border: 1px solid rgba(203, 213, 225, 0.65);
   box-shadow:
     0 1px 2px rgba(15, 23, 42, 0.04),
-    0 8px 24px -6px rgba(15, 23, 42, 0.055),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    0 10px 28px -10px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
   transition:
     border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -101,11 +103,11 @@
 }
 
 .panel-surface:hover {
-  border-color: rgba(203, 213, 225, 0.95);
+  border-color: rgba(148, 163, 184, 0.6);
   box-shadow:
-    0 2px 4px rgba(15, 23, 42, 0.045),
-    0 12px 30px -8px rgba(15, 23, 42, 0.075),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    0 16px 34px -12px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
 }
 
 .panel-interactive {
@@ -113,13 +115,13 @@
 }
 
 .panel-interactive:hover {
-  transform: translateY(-1px);
-  border-color: rgba(13, 148, 136, 0.35);
+  transform: translateY(-1.5px);
+  border-color: rgba(13, 148, 136, 0.42);
 }
 
 .panel-subtle {
-  background-color: #edf2f8;
-  border: 1px solid #d9e4f0;
+  background: linear-gradient(180deg, #f1f5f9 0%, #e9f0f7 100%);
+  border: 1px solid rgba(203, 213, 225, 0.72);
 }
 
 /* Loading skeleton shimmer */
@@ -152,6 +154,73 @@
 
 .animate-fade-up {
   animation: traffiq-fade-up 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Polished custom audio mixer slider with live filled gradient track */
+.traffiq-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 7px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    var(--slider-fill, #0d9488) 0%,
+    var(--slider-fill-end, #0891b2) var(--slider-pct, 60%),
+    #e2e8f0 var(--slider-pct, 60%),
+    #e2e8f0 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+.traffiq-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2.5px solid var(--slider-fill, #0d9488);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
+}
+
+.traffiq-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 2px 8px rgba(13, 148, 136, 0.32);
+}
+
+.traffiq-slider:active::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+
+.traffiq-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2.5px solid var(--slider-fill, #0d9488);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
+}
+
+.traffiq-slider:focus-visible {
+  outline: 2px solid #0d9488;
+  outline-offset: 3px;
+}
+
+@keyframes traffiq-eq-pulse {
+  0%, 100% {
+    transform: scaleY(0.4);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.traffiq-eq-bar {
+  transform-origin: bottom;
+  animation: traffiq-eq-pulse 0.9s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -31,12 +31,19 @@ import {
 import {
   createAsphaltTextureSet,
   createBuildingFacadeSet,
+  createCafeSignTexture,
   createContactShadowTexture,
+  createFireStationSignTexture,
   createGlowHaloTexture,
   createGroundGrassTexture,
   createHelipadTexture,
+  createHighwayGantryTexture,
+  createHospitalCrossTexture,
+  createHotelSignTexture,
   createIndianSignTexture,
   createKerbStripeTexture,
+  createMallSignTexture,
+  createPetrolCanopyTexture,
   createRoadArrowTexture,
   createShopSignTexture,
   createSidewalkPaverTexture,
@@ -64,9 +71,10 @@ export type NetworkCameraPreset =
   | 'crosswalk'
   | 'driver'
   | 'follow'
-  | 'topdown';
+  | 'topdown'
+  | 'fly';
 
-export type NetworkLightingMood = 'daylight' | 'dusk';
+export type NetworkLightingMood = 'golden' | 'daylight' | 'dusk' | 'night';
 export type NetworkRenderQuality = 'standard' | 'eco';
 
 interface VehicleSignalRig {
@@ -105,6 +113,7 @@ const CAMERA_PRESETS: Record<
   driver: { pos: [INT_A_X - 36, 2.35, -2.25], target: [INT_A_X + 12, 1.9, -2.25] },
   follow: { pos: [-18, 9.5, 18], target: [0, 1.4, 0] },
   topdown: { pos: [0, 118, 8], target: [0, 0, 0] },
+  fly: { pos: [-46, 22, 56], target: [6, 5, -14] },
 };
 
 /** Maps UVs onto vertical side walls of extruded architectural footprints cleanly without stretching */
@@ -406,11 +415,16 @@ export class TrafficNetworkSceneController {
   private bulbMat!: THREE.MeshStandardMaterial;
   private lightPoolMat!: THREE.MeshBasicMaterial;
   private facadeMats: THREE.MeshStandardMaterial[] = [];
+  private billboardMats: THREE.MeshStandardMaterial[] = [];
   private skylineMat!: THREE.MeshStandardMaterial;
   private busShelterGlowMat!: THREE.MeshStandardMaterial;
   private skyMat!: THREE.MeshBasicMaterial;
+  private skyGoldenTex!: THREE.CanvasTexture;
   private skyDayTex!: THREE.CanvasTexture;
   private skyDuskTex!: THREE.CanvasTexture;
+  private skyNightTex!: THREE.CanvasTexture;
+  private fountainWaterMesh: THREE.Mesh | null = null;
+  private fountainRippleMesh: THREE.Mesh | null = null;
   private signalGlowTex: THREE.CanvasTexture | null = null;
   private signalHaloMats: THREE.MeshBasicMaterial[] = [];
   private isDusk = false;
@@ -425,9 +439,27 @@ export class TrafficNetworkSceneController {
   private prevBlockedCount = 0;
   private prevPedSignals: Partial<Record<IntersectionId, PedestrianSignal>> = {};
   private onSnapshot?: (metrics: TrafficMetricsSnapshot, vehicles: SimVehicleEntity[]) => void;
+  private onFreeFlyActivate?: () => void;
+  private pressedKeys = new Set<string>();
+  private flyVelocity = new THREE.Vector3();
+  private flyForward = new THREE.Vector3();
+  private flyRight = new THREE.Vector3();
+  private flyWish = new THREE.Vector3();
+  private flyWorldUp = new THREE.Vector3(0, 1, 0);
+  private flyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private rmbLooking = false;
+  private lastLookX = 0;
+  private lastLookY = 0;
   private onResizeBound: () => void;
   private onContextLostBound: (e: Event) => void;
   private onContextRestoredBound: () => void;
+  private onKeyDownBound: (e: KeyboardEvent) => void;
+  private onKeyUpBound: (e: KeyboardEvent) => void;
+  private onBlurBound: () => void;
+  private onPointerDownBound: (e: PointerEvent) => void;
+  private onPointerMoveBound: (e: PointerEvent) => void;
+  private onPointerUpBound: (e: PointerEvent) => void;
+  private onContextMenuBound: (e: MouseEvent) => void;
 
   constructor(
     container: HTMLElement,
@@ -448,7 +480,7 @@ export class TrafficNetworkSceneController {
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(44, width / height, 0.5, 520);
+    this.camera = new THREE.PerspectiveCamera(50, width / height, 0.5, 680);
     this.camera.position.set(...CAMERA_PRESETS.corridor.pos);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -476,9 +508,14 @@ export class TrafficNetworkSceneController {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !lowCost;
     this.controls.dampingFactor = 0.06;
-    this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
-    this.controls.minDistance = 12;
-    this.controls.maxDistance = 175;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.03;
+    this.controls.minDistance = 8;
+    this.controls.maxDistance = 260;
+    this.controls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.PAN,
+      RIGHT: THREE.MOUSE.PAN,
+    };
     this.controls.target.set(...CAMERA_PRESETS.corridor.target);
     this.controls.addEventListener('start', () => {
       this.transitionActive = false;
@@ -491,6 +528,7 @@ export class TrafficNetworkSceneController {
     this.buildCorridorEnvironment();
     setHeadlightBeamOpacity(0);
     this.scene.add(this.emergencyRouteGroup);
+    this.setLightingMood('golden');
     this.syncEntities(1);
     this.applySignalVisuals(this.engine.getMetrics());
 
@@ -500,6 +538,27 @@ export class TrafficNetworkSceneController {
 
     this.onResizeBound = () => this.handleResize();
     window.addEventListener('resize', this.onResizeBound);
+
+    this.onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
+    this.onKeyUpBound = (e: KeyboardEvent) => this.handleKeyUp(e);
+    this.onBlurBound = () => {
+      this.pressedKeys.clear();
+      this.stopRmbLook();
+    };
+    this.onPointerDownBound = (e: PointerEvent) => this.handlePointerDown(e);
+    this.onPointerMoveBound = (e: PointerEvent) => this.handlePointerMove(e);
+    this.onPointerUpBound = (e: PointerEvent) => this.handlePointerUp(e);
+    this.onContextMenuBound = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    window.addEventListener('blur', this.onBlurBound);
+    this.renderer.domElement.addEventListener('pointerdown', this.onPointerDownBound);
+    window.addEventListener('pointermove', this.onPointerMoveBound);
+    window.addEventListener('pointerup', this.onPointerUpBound);
+    this.renderer.domElement.addEventListener('contextmenu', this.onContextMenuBound);
 
     this.onContextLostBound = (e: Event) => {
       e.preventDefault();
@@ -524,13 +583,13 @@ export class TrafficNetworkSceneController {
     this.keyLight.position.set(62, 82, 54);
     this.keyLight.castShadow = !this.isSoftwareGl && this.renderQuality !== 'eco';
     this.keyLight.shadow.mapSize.set(2048, 2048);
-    const d = 108;
+    const d = 132;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
-    this.keyLight.shadow.camera.top = 78;
-    this.keyLight.shadow.camera.bottom = -78;
+    this.keyLight.shadow.camera.top = 98;
+    this.keyLight.shadow.camera.bottom = -98;
     this.keyLight.shadow.camera.near = 10;
-    this.keyLight.shadow.camera.far = 250;
+    this.keyLight.shadow.camera.far = 310;
     this.keyLight.shadow.bias = -0.0004;
     this.keyLight.shadow.normalBias = 0.025;
     this.keyLight.shadow.radius = 2.5;
@@ -544,32 +603,34 @@ export class TrafficNetworkSceneController {
   private buildCorridorEnvironment() {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
 
-    // Realistic atmospheric gradient sky dome (daylight azure <-> dusk sunset)
+    // Realistic atmospheric gradient sky dome (GTA-6 Golden Hour / Daylight / Dusk / Night)
+    this.skyGoldenTex = createSkyDomeTexture('golden');
     this.skyDayTex = createSkyDomeTexture('daylight');
     this.skyDuskTex = createSkyDomeTexture('dusk');
+    this.skyNightTex = createSkyDomeTexture('night');
     this.skyMat = new THREE.MeshBasicMaterial({
-      map: this.skyDayTex,
+      map: this.skyGoldenTex,
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(320, 32, 20), this.skyMat);
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 32, 20), this.skyMat);
     this.scene.add(skyDome);
 
-    const ewSet = createAsphaltTextureSet(maxAniso, 10, 2);
-    const nsSet = createAsphaltTextureSet(maxAniso, 2, 7);
+    const ewSet = createAsphaltTextureSet(maxAniso, 14, 2);
+    const nsSet = createAsphaltTextureSet(maxAniso, 2, 10);
     const kerbTex = createKerbStripeTexture(maxAniso);
     const grassTex = createGroundGrassTexture(maxAniso);
     const paverTex = createSidewalkPaverTexture(maxAniso);
 
-    // Extended mottled urban lawn/soil ground plane (no flat color void)
+    // Massive extended metropolitan ground plane (1080 × 900)
     this.groundMat = new THREE.MeshStandardMaterial({
       map: grassTex,
       color: 0xffffff,
       roughness: 0.96,
       metalness: 0.01,
     });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(660, 520), this.groundMat);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1080, 900), this.groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.08;
     ground.receiveShadow = true;
@@ -923,6 +984,8 @@ export class TrafficNetworkSceneController {
     this.buildTrees();
     this.buildStreetProps();
     this.buildBuildings(maxAniso);
+    this.buildOuterCityGrid(maxAniso, ewRoadMat, nsRoadMat);
+    this.buildRealWorldLandmarks(maxAniso);
     this.buildDistantSkyline();
   }
 
@@ -1263,6 +1326,70 @@ export class TrafficNetworkSceneController {
       g.scale.setScalar(s);
       this.scene.add(g);
     }
+
+    // Tropical Royal Palm trees (GTA-6 coastal-smart-city avenue vibe)
+    const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x8b7662, roughness: 0.92, metalness: 0.02 });
+    const palmFrondMat = new THREE.MeshStandardMaterial({ color: 0x2f854d, roughness: 0.78, metalness: 0.04, side: THREE.DoubleSide });
+    const gulmoharMat = new THREE.MeshStandardMaterial({ color: 0xe85d26, roughness: 0.82, metalness: 0.02 });
+    const palmRingGeo = new THREE.CylinderGeometry(0.18, 0.3, 6.8, 7);
+    const frondGeo = new THREE.ConeGeometry(0.52, 3.3, 4);
+    frondGeo.scale(1, 1, 0.16);
+
+    const palmCoords: [number, number][] = [
+      [-13, -15], [0, -15], [13, -15],
+      [-13, 15], [0, 15], [13, 15],
+      [-50, -15], [-82, -15], [50, -15], [82, -15],
+      [-50, 15], [-82, 15], [50, 15], [82, 15],
+      [-23, -34], [-9, -34], [-22, -22], [-10, -22], // framing Central Fountain Park
+      [-60, -64], [0, -64], [60, -64], [-60, 64], [0, 64], [60, 64],
+    ];
+    for (let i = 0; i < palmCoords.length; i++) {
+      const [px, pz] = palmCoords[i];
+      const pg = new THREE.Group();
+      const trunk = new THREE.Mesh(palmRingGeo, palmTrunkMat);
+      trunk.position.y = 3.4;
+      trunk.rotation.z = ((i % 3) - 1) * 0.05;
+      trunk.castShadow = !this.isSoftwareGl;
+      pg.add(trunk);
+
+      const crown = new THREE.Group();
+      crown.position.set(Math.sin(trunk.rotation.z) * -3.4, 6.7, 0);
+      for (let f = 0; f < 7; f++) {
+        const frond = new THREE.Mesh(frondGeo, palmFrondMat);
+        const angle = (f / 7) * Math.PI * 2 + i * 0.3;
+        frond.rotation.y = angle;
+        frond.rotation.z = 1.18 + (f % 2) * 0.14;
+        frond.translateY(1.35);
+        frond.castShadow = !this.isSoftwareGl;
+        crown.add(frond);
+      }
+      pg.add(crown);
+      pg.position.set(px, 0.22, pz);
+      pg.scale.setScalar(0.9 + (i % 4) * 0.12);
+      this.scene.add(pg);
+    }
+
+    // Vibrant orange-blossom Indian Gulmohar accent trees
+    const gulCoords: [number, number][] = [
+      [-25, -42], [24, -44], [-52, 46], [52, -46], [26, 46], [-26, 46],
+    ];
+    for (let i = 0; i < gulCoords.length; i++) {
+      const [gx, gz] = gulCoords[i];
+      const gg = new THREE.Group();
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.position.y = 1.45;
+      const c1 = new THREE.Mesh(crownMainGeo, gulmoharMat);
+      c1.position.set(0, 3.8, 0);
+      c1.scale.set(1.25, 0.72, 1.18);
+      c1.castShadow = !this.isSoftwareGl;
+      const c2 = new THREE.Mesh(crownSideGeo, foliageMats[1]);
+      c2.position.set(1.1, 3.2, -0.5);
+      c2.scale.set(1.0, 0.7, 1.0);
+      gg.add(trunk, c1, c2);
+      gg.position.set(gx, 0.22, gz);
+      gg.scale.setScalar(1.02 + (i % 2) * 0.15);
+      this.scene.add(gg);
+    }
   }
 
   private buildStreetProps() {
@@ -1491,22 +1618,15 @@ export class TrafficNetworkSceneController {
 
     type ArchKind = 'chamfer_glass' | 'curved_bronze' | 'l_terracotta' | 'twin_tech' | 'stepped_office' | 'sandstone_res';
     const specs: [number, number, number, number, number, number, ArchKind][] = [
-      // Central smart-city avenue between INT-A and INT-B (North)
-      [-16, -28, 16, 28, 15, 1, 'chamfer_glass'],
+      // Central smart-city avenue between INT-A and INT-B (North; Fountain Park occupies [-16, -28])
       [7, -30, 22, 34, 16, 3, 'twin_tech'],
       [-6, -49, 26, 24, 15, 4, 'curved_bronze'],
-      // Central avenue (South)
-      [-14, 28, 19, 19, 16, 2, 'l_terracotta'],
-      [11, 28, 18, 29, 15, 1, 'chamfer_glass'],
+      // Central avenue (South; Cafe/Bank occupies [-14, 28]; Palm Bay Hotel occupies [11, 28])
       [0, 49, 28, 20, 15, 0, 'stepped_office'],
-      // West of INT-A
-      [-66, -29, 18, 30, 16, 4, 'curved_bronze'],
-      [-66, 29, 19, 22, 16, 2, 'l_terracotta'],
+      // West of INT-A (Apex Hospital occupies [-66, -29]; Fuel 24x7 Station occupies [-66, 29])
       [-86, -28, 17, 38, 16, 1, 'chamfer_glass'],
       [-86, 28, 18, 25, 16, 5, 'sandstone_res'],
-      // East of INT-B
-      [66, -29, 20, 28, 16, 3, 'twin_tech'],
-      [66, 29, 18, 24, 16, 0, 'stepped_office'],
+      // East of INT-B (Fire Station 1 occupies [66, -29]; Nexus Mall & IMAX occupies [66, 29])
       [86, -28, 17, 40, 16, 1, 'chamfer_glass'],
       [86, 28, 19, 21, 16, 5, 'sandstone_res'],
     ];
@@ -1726,8 +1846,531 @@ export class TrafficNetworkSceneController {
   }
 
   /**
-   * Distant metropolitan skyline ring with varied stepped silhouettes fading smoothly
-   * into horizon fog so the corridor feels embedded in a real Indian city.
+   * Outer metropolitan boulevards, secondary avenues, and perimeter city blocks
+   * that make the smart city feel genuinely expansive in every camera direction.
+   */
+  private buildOuterCityGrid(
+    maxAniso: number,
+    ewRoadMat: THREE.MeshStandardMaterial,
+    nsRoadMat: THREE.MeshStandardMaterial,
+  ) {
+    const dashMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.65 });
+    const outerEwLength = 420;
+    const outerNsLength = 340;
+    const outerW = 12.6;
+
+    for (const z of [-74, 74]) {
+      const road = new THREE.Mesh(new THREE.PlaneGeometry(outerEwLength, outerW), ewRoadMat);
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(0, -0.02, z);
+      road.receiveShadow = true;
+      this.scene.add(road);
+
+      for (let x = -190; x <= 190; x += 14) {
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 0.26), dashMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.position.set(x, 0.005, z);
+        this.scene.add(dash);
+      }
+    }
+
+    for (const x of [-114, 114]) {
+      const road = new THREE.Mesh(new THREE.PlaneGeometry(outerW, outerNsLength), nsRoadMat);
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(x, -0.015, 0);
+      road.receiveShadow = true;
+      this.scene.add(road);
+
+      for (let z = -155; z <= 155; z += 14) {
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 5.5), dashMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.position.set(x, 0.008, z);
+        this.scene.add(dash);
+      }
+    }
+
+    // Outer-ring city blocks (varied realistic mid/high-rise silhouettes along the ring avenues)
+    const outerBlockSpecs: [number, number, number, number, number, number][] = [
+      [-138, -28, 22, 34, 20, 1], [-138, 28, 20, 26, 20, 2], [-138, -96, 24, 42, 22, 3], [-138, 96, 22, 28, 22, 5],
+      [138, -28, 22, 38, 20, 4], [138, 28, 20, 30, 20, 0], [138, -96, 24, 46, 22, 1], [138, 96, 22, 32, 22, 2],
+      [-76, -96, 24, 36, 20, 0], [-36, -96, 22, 28, 20, 5], [16, -96, 26, 48, 22, 1], [68, -96, 24, 34, 20, 3],
+      [-76, 96, 22, 24, 20, 2], [-22, 96, 26, 30, 20, 4], [26, 96, 24, 34, 20, 0], [74, 96, 22, 28, 20, 5],
+      [-168, -56, 24, 52, 24, 1], [-168, 56, 22, 34, 22, 4], [168, -56, 24, 56, 24, 3], [168, 56, 22, 36, 22, 0],
+    ];
+    const concreteCap = new THREE.MeshStandardMaterial({ color: 0xcbc6bd, roughness: 0.86, metalness: 0.04 });
+    for (let i = 0; i < outerBlockSpecs.length; i++) {
+      const [bx, bz, bw, bh, bd, mIdx] = outerBlockSpecs[i];
+      const mat = this.facadeMats[mIdx % this.facadeMats.length];
+      const bg = new THREE.Group();
+      const main = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat);
+      main.position.y = bh * 0.5;
+      main.receiveShadow = true;
+      bg.add(main);
+      const setbackH = 6 + (i % 4) * 3.5;
+      const setback = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.66, setbackH, bd * 0.66), mat);
+      setback.position.y = bh + setbackH * 0.5;
+      bg.add(setback);
+      const parapet = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.6, 0.5, bd + 0.6), concreteCap);
+      parapet.position.y = bh + 0.25;
+      bg.add(parapet);
+      bg.position.set(bx, 0, bz);
+      this.scene.add(bg);
+    }
+
+  }
+
+  /**
+   * Recognizable real-world Indian smart-city structures:
+   * Apex Multi-Specialty Hospital, 24×7 Fuel & EV Station, City Central Fountain Park,
+   * and Octagonal Traffic Police Booth + Overhead NH-65 Highway Gantry.
+   */
+  private buildRealWorldLandmarks(maxAniso: number) {
+    // 1. APEX MULTI-SPECIALTY HOSPITAL at (-66, -29) facing INT-A/EW road
+    {
+      const g = new THREE.Group();
+      const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.58, metalness: 0.08 });
+      const tealGlassMat = new THREE.MeshPhysicalMaterial({ color: 0x0d9488, roughness: 0.18, metalness: 0.52, clearcoat: 0.9 });
+      const redCrossMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0xdc2626, emissiveIntensity: 0.85, roughness: 0.3 });
+      const signMat = new THREE.MeshStandardMaterial({ map: createHospitalCrossTexture(maxAniso), roughness: 0.3 });
+      const helipadMat = new THREE.MeshStandardMaterial({ map: createHelipadTexture(maxAniso), roughness: 0.84 });
+
+      const wingMain = new THREE.Mesh(new THREE.BoxGeometry(19, 17, 13.5), whiteMat);
+      wingMain.position.y = 8.5;
+      wingMain.castShadow = !this.isSoftwareGl;
+      wingMain.receiveShadow = true;
+      g.add(wingMain);
+
+      const glassBand = new THREE.Mesh(new THREE.BoxGeometry(19.2, 2.2, 13.7), tealGlassMat);
+      for (const wy of [6.0, 10.2, 14.2]) {
+        const b = glassBand.clone();
+        b.position.y = wy;
+        g.add(b);
+      }
+
+      // Ambulance curved drop-off canopy
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(12, 0.36, 4.2), tealGlassMat);
+      canopy.position.set(0, 4.1, 8.8);
+      for (const px of [-5.2, 5.2]) {
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 4.1, 8), whiteMat);
+        pillar.position.set(px, 2.05, 10.4);
+        g.add(pillar);
+      }
+      g.add(canopy);
+
+      // Glowing Red Cross emblem on facade & roof helipad
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(11.4, 2.4, 0.24), signMat);
+      sign.position.set(0, 15.6, 6.9);
+      g.add(sign);
+      const rcV = new THREE.Mesh(new THREE.BoxGeometry(1.1, 3.2, 0.3), redCrossMat);
+      rcV.position.set(-7.2, 12.2, 6.85);
+      const rcH = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.1, 0.3), redCrossMat);
+      rcH.position.set(-7.2, 12.2, 6.85);
+      g.add(rcV, rcH);
+
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.18, 7.6), helipadMat);
+      pad.position.set(3.2, 17.1, 0);
+      g.add(pad);
+
+      g.position.set(-66, 0.22, -29);
+      this.scene.add(g);
+    }
+
+    // 2. INDIAN FUEL STATION / PETROL PUMP & EV CHARGER at (-66, 29)
+    {
+      const g = new THREE.Group();
+      const slabMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.88 });
+      const canopyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.36, metalness: 0.45 });
+      const fasciaMat = new THREE.MeshStandardMaterial({ map: createPetrolCanopyTexture(maxAniso), roughness: 0.3 });
+      const pillarMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45, metalness: 0.5 });
+      const pumpBodyMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.38, metalness: 0.35 });
+      const evMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.5, roughness: 0.3 });
+      const shopMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.65 });
+
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(20, 0.16, 15.5), slabMat);
+      apron.position.y = 0.08;
+      apron.receiveShadow = true;
+      g.add(apron);
+
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.82, 10.6), canopyMat);
+      canopy.position.set(0, 5.4, 1.0);
+      canopy.castShadow = !this.isSoftwareGl;
+      g.add(canopy);
+
+      const fasciaFront = new THREE.Mesh(new THREE.BoxGeometry(15.7, 1.05, 0.16), fasciaMat);
+      fasciaFront.position.set(0, 5.45, -4.38);
+      fasciaFront.rotation.y = Math.PI;
+      const fasciaBack = new THREE.Mesh(new THREE.BoxGeometry(15.7, 1.05, 0.16), fasciaMat);
+      fasciaBack.position.set(0, 5.45, 6.38);
+      g.add(fasciaFront, fasciaBack);
+
+      for (const px of [-5.8, 0, 5.8]) {
+        for (const pz of [-2.0, 4.0]) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.42, 5.2, 0.42), pillarMat);
+          col.position.set(px, 2.6, pz);
+          g.add(col);
+        }
+        // Fuel dispenser islands
+        const island = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.25, 4.2), slabMat);
+        island.position.set(px, 0.26, 1.0);
+        const pump = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.65, 0.82), px === 5.8 ? evMat : pumpBodyMat);
+        pump.position.set(px, 1.08, 1.0);
+        g.add(island, pump);
+      }
+
+      // Convenience store kiosk at rear
+      const kiosk = new THREE.Mesh(new THREE.BoxGeometry(11.5, 3.6, 4.0), shopMat);
+      kiosk.position.set(-2, 1.8, -5.2);
+      g.add(kiosk);
+
+      // Tall illuminated price totem pylon
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.6, 7.6, 0.45), canopyMat);
+      pylon.position.set(8.6, 3.8, -5.4);
+      const pylonStripe = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.8, 0.48), pumpBodyMat);
+      pylonStripe.position.set(8.6, 6.6, -5.4);
+      g.add(pylon, pylonStripe);
+
+      g.position.set(-66, 0.22, 29);
+      this.scene.add(g);
+    }
+
+    // 3. CITY CENTRAL FOUNTAIN PARK at (-16, -28)
+    {
+      const g = new THREE.Group();
+      const plazaMat = new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.84 });
+      const lawnMat = new THREE.MeshStandardMaterial({ color: 0x3b8c52, roughness: 0.92 });
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.72, metalness: 0.08 });
+      const waterMat = new THREE.MeshPhysicalMaterial({
+        color: 0x22d3ee,
+        emissive: 0x0891b2,
+        emissiveIntensity: 0.28,
+        roughness: 0.08,
+        metalness: 0.22,
+        transparent: true,
+        opacity: 0.82,
+        clearcoat: 1.0,
+      });
+      const benchMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.78 });
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(19, 0.16, 17), lawnMat);
+      base.position.y = 0.08;
+      base.receiveShadow = true;
+      g.add(base);
+
+      const plaza = new THREE.Mesh(new THREE.CylinderGeometry(6.6, 6.8, 0.2, 24), plazaMat);
+      plaza.position.y = 0.12;
+      g.add(plaza);
+
+      // Tiered stone fountain
+      const basin = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.1, 0.75, 24), stoneMat);
+      basin.position.y = 0.55;
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(3.45, 3.45, 0.18, 24), waterMat);
+      water.position.y = 0.88;
+      this.fountainWaterMesh = water;
+
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.7, 2.2, 16), stoneMat);
+      spire.position.y = 1.65;
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 0.75, 0.45, 18), stoneMat);
+      bowl.position.y = 2.55;
+      const ripple = new THREE.Mesh(
+        new THREE.RingGeometry(0.9, 1.35, 24),
+        new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
+      );
+      ripple.rotation.x = -Math.PI / 2;
+      ripple.position.y = 1.0;
+      this.fountainRippleMesh = ripple;
+      g.add(basin, water, spire, bowl, ripple);
+
+      // 4 park benches around plaza
+      for (let b = 0; b < 4; b++) {
+        const ang = (b * Math.PI) / 2 + Math.PI / 4;
+        const bench = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.42, 0.6), benchMat);
+        bench.position.set(Math.cos(ang) * 5.2, 0.36, Math.sin(ang) * 5.2);
+        bench.rotation.y = -ang + Math.PI / 2;
+        g.add(bench);
+      }
+
+      g.position.set(-16, 0.22, -28);
+      this.scene.add(g);
+    }
+
+    // 4. OVERHEAD INDIAN HIGHWAY DIRECTIONAL GANTRY (NH-65) across the central link at x=0
+    {
+      const g = new THREE.Group();
+      const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.42, metalness: 0.75 });
+      const signMat = new THREE.MeshStandardMaterial({
+        map: createHighwayGantryTexture(maxAniso),
+        roughness: 0.32,
+        metalness: 0.18,
+      });
+      const halfSpan = 10.6;
+      for (const side of [-halfSpan, halfSpan]) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 8.2, 10), steelMat);
+        col.position.set(0, 4.1, side);
+        col.castShadow = !this.isSoftwareGl;
+        g.add(col);
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, halfSpan * 2 + 0.6), steelMat);
+      beam.position.set(0, 7.6, 0);
+      g.add(beam);
+
+      const boardA = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.25, 13.8), signMat);
+      boardA.position.set(0.32, 7.6, 0);
+      const boardB = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.25, 13.8), signMat);
+      boardB.position.set(-0.32, 7.6, 0);
+      boardB.rotation.y = Math.PI;
+      g.add(boardA, boardB);
+
+      this.scene.add(g);
+    }
+
+    // 5. OCTAGONAL TRAFFIC POLICE BOOTH at INT-A corner
+    {
+      const g = new THREE.Group();
+      const blueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.42, metalness: 0.25 });
+      const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.52 });
+      const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x93c5fd, roughness: 0.08, transparent: true, opacity: 0.55 });
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.55, 1.05, 8), blueMat);
+      base.position.y = 0.525;
+      const win = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.38, 1.25, 8), glassMat);
+      win.position.y = 1.68;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(1.95, 0.9, 8), whiteMat);
+      roof.position.y = 2.75;
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.88, 1.88, 0.16, 8), blueMat);
+      rim.position.y = 2.34;
+      g.add(base, win, rim, roof);
+      g.position.set(INT_A_X + 12.6, 0.22, 12.6);
+      this.scene.add(g);
+    }
+
+    // 6. NEXUS MALL & IMAX MULTIPLEX at (66, 29)
+    {
+      const g = new THREE.Group();
+      const limestoneMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.62, metalness: 0.08 });
+      const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0ea5e9, roughness: 0.12, metalness: 0.55, clearcoat: 1.0 });
+      const signTex = createMallSignTexture(maxAniso);
+      const signMat = new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissive: new THREE.Color(0x06b6d4),
+        emissiveMap: signTex,
+        emissiveIntensity: 0.35,
+        roughness: 0.25,
+      });
+      this.billboardMats.push(signMat);
+
+      const trimMat = new THREE.MeshStandardMaterial({
+        color: 0x0d9488,
+        roughness: 0.3,
+        metalness: 0.45,
+      });
+
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(20, 8.2, 15.5), limestoneMat);
+      podium.position.y = 4.1;
+      podium.castShadow = !this.isSoftwareGl;
+      podium.receiveShadow = true;
+      g.add(podium);
+
+      const atrium = new THREE.Mesh(new THREE.BoxGeometry(15.5, 5.2, 12.5), glassMat);
+      atrium.position.y = 10.6;
+      atrium.castShadow = !this.isSoftwareGl;
+      g.add(atrium);
+
+      // Curved glass skylight dome
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(5.2, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        new THREE.MeshPhysicalMaterial({ color: 0x7dd3fc, roughness: 0.08, metalness: 0.25, transparent: true, opacity: 0.72, clearcoat: 1.0 }),
+      );
+      dome.position.y = 13.1;
+      g.add(dome);
+
+      // Illuminated entrance fascia & neon trim strips
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(14.5, 2.7, 0.32), signMat);
+      sign.position.set(0, 7.6, -7.9);
+      sign.rotation.y = Math.PI;
+      const signFront = sign.clone();
+      signFront.position.set(0, 7.6, 7.9);
+      signFront.rotation.y = 0;
+      g.add(sign, signFront);
+
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(20.4, 0.26, 15.9), trimMat);
+      strip.position.y = 8.2;
+      g.add(strip);
+
+      // Sweeping glass arrival canopy
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.32, 3.8), glassMat);
+      canopy.position.set(0, 3.6, -9.2);
+      g.add(canopy);
+
+      g.position.set(66, 0.22, 29);
+      this.scene.add(g);
+    }
+
+    // 7. CITY FIRE & RESCUE · STATION 1 at (66, -29)
+    {
+      const g = new THREE.Group();
+      const brickMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.78, metalness: 0.06 });
+      const concMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.68, metalness: 0.06 });
+      const doorMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42, metalness: 0.35 });
+      const apronMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.88 });
+      const beaconMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.4 });
+
+      const signMat = new THREE.MeshStandardMaterial({ map: createFireStationSignTexture(maxAniso), roughness: 0.3 });
+
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(20, 0.14, 17), apronMat);
+      apron.position.y = 0.07;
+      apron.receiveShadow = true;
+      g.add(apron);
+
+      const hall = new THREE.Mesh(new THREE.BoxGeometry(17.5, 8.6, 11.5), brickMat);
+      hall.position.set(0, 4.3, -1.2);
+      hall.castShadow = !this.isSoftwareGl;
+      hall.receiveShadow = true;
+      g.add(hall);
+
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(18.2, 0.7, 12.2), concMat);
+      cornice.position.set(0, 8.75, -1.2);
+      g.add(cornice);
+
+      // 3 wide roll-up red garage bay doors facing south road
+      for (const dx of [-5.2, 0, 5.2]) {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(4.1, 4.4, 0.25), concMat);
+        frame.position.set(dx, 2.2, 4.6);
+        const door = new THREE.Mesh(new THREE.BoxGeometry(3.6, 3.9, 0.22), doorMat);
+        door.position.set(dx, 2.0, 4.7);
+        g.add(frame, door);
+      }
+
+      // Hose-drying watch tower + rooftop beacon
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(3.6, 15.6, 3.6), brickMat);
+      tower.position.set(7.2, 7.8, -4.4);
+      tower.castShadow = !this.isSoftwareGl;
+      const towerCap = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.55, 4.0), concMat);
+      towerCap.position.set(7.2, 15.8, -4.4);
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), beaconMat);
+      beacon.position.set(7.2, 16.45, -4.4);
+      g.add(tower, towerCap, beacon);
+
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(12.2, 2.0, 0.26), signMat);
+      sign.position.set(0, 6.7, 4.72);
+      g.add(sign);
+
+      g.position.set(66, 0.22, -29);
+      this.scene.add(g);
+    }
+
+    // 8. CITY CAFE · BAKERY · BANK (Corner Plaza) at (-14, 28)
+    {
+      const g = new THREE.Group();
+      const creamMat = new THREE.MeshStandardMaterial({ color: 0xfbf8f3, roughness: 0.72 });
+      const coralMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.56 });
+      const tealMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.45 });
+      const awningMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.65 });
+      const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x1e40af, roughness: 0.14, metalness: 0.45, clearcoat: 0.8 });
+      const signMat = new THREE.MeshStandardMaterial({ map: createCafeSignTexture(maxAniso), roughness: 0.3 });
+
+      const body = new THREE.Mesh(new THREE.BoxGeometry(17.5, 11.2, 14), creamMat);
+      body.position.y = 5.6;
+      body.castShadow = !this.isSoftwareGl;
+      body.receiveShadow = true;
+      g.add(body);
+
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(18.2, 1.1, 14.7), coralMat);
+      crown.position.y = 11.5;
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(1.1, 3.6, 5.2), tealMat);
+      fin.position.set(-8.6, 12.6, 0);
+      g.add(crown, fin);
+
+      // Wrap-around window band & striped sidewalk awning
+      const winBand = new THREE.Mesh(new THREE.BoxGeometry(17.7, 2.5, 14.2), glassMat);
+      winBand.position.y = 2.4;
+      const upperWin = new THREE.Mesh(new THREE.BoxGeometry(17.7, 2.0, 14.2), glassMat);
+      upperWin.position.y = 7.4;
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(16.8, 0.25, 2.8), awningMat);
+      awning.position.set(0, 3.6, -8.1);
+      awning.rotation.x = 0.22;
+      g.add(winBand, upperWin, awning);
+
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(11.6, 1.8, 0.24), signMat);
+      sign.position.set(0, 5.0, -7.2);
+      sign.rotation.y = Math.PI;
+      g.add(sign);
+
+      // 3 outdoor cafe umbrella tables on front patio
+      for (const tx of [-5.2, 0, 5.2]) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.1, 6), tealMat);
+        pole.position.set(tx, 1.05, -8.6);
+        const umb = new THREE.Mesh(new THREE.ConeGeometry(1.25, 0.55, 8), tx === 0 ? coralMat : tealMat);
+        umb.position.set(tx, 2.2, -8.6);
+        g.add(pole, umb);
+      }
+
+      g.position.set(-14, 0.22, 28);
+      this.scene.add(g);
+    }
+
+    // 9. GRAND CITY HOTEL (refined architectural glass & bronze tower) at (11, 28)
+    {
+      const g = new THREE.Group();
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.56, metalness: 0.08 });
+      const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x1e40af, roughness: 0.14, metalness: 0.62, clearcoat: 0.9 });
+      const bronzeMat = new THREE.MeshStandardMaterial({ color: 0x8a6542, roughness: 0.36, metalness: 0.68 });
+      const slateMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.55 });
+
+      const signTex = createHotelSignTexture(maxAniso);
+      const signMat = new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissive: new THREE.Color(0x38bdf8),
+        emissiveMap: signTex,
+        emissiveIntensity: 0.18,
+        roughness: 0.26,
+      });
+      this.billboardMats.push(signMat);
+
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(17.5, 5.2, 14), bodyMat);
+      podium.position.y = 2.6;
+      podium.castShadow = !this.isSoftwareGl;
+      podium.receiveShadow = true;
+      g.add(podium);
+
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(14.6, 25.5, 11.4), bodyMat);
+      tower.position.y = 5.2 + 12.75;
+      tower.castShadow = !this.isSoftwareGl;
+      tower.receiveShadow = true;
+      g.add(tower);
+
+      for (let f = 1; f <= 5; f++) {
+        const fy = 5.2 + f * 4.2;
+        const win = new THREE.Mesh(new THREE.BoxGeometry(14.8, 1.85, 11.6), glassMat);
+        win.position.y = fy;
+        const band = new THREE.Mesh(
+          new THREE.BoxGeometry(15.2, 0.24, 12.0),
+          f % 2 === 0 ? bronzeMat : slateMat,
+        );
+        band.position.y = fy - 1.15;
+        g.add(win, band);
+      }
+
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(11.6, 3.0, 9.0), slateMat);
+      crown.position.y = 32.2;
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.34, 9.6), bronzeMat);
+      cornice.position.y = 33.8;
+      g.add(crown, cornice);
+
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(12.0, 2.2, 0.26), signMat);
+      sign.position.set(0, 6.2, -7.2);
+      sign.rotation.y = Math.PI;
+      const signBack = sign.clone();
+      signBack.position.set(0, 6.2, 7.2);
+      signBack.rotation.y = 0;
+      g.add(sign, signBack);
+
+      g.position.set(11, 0.22, 28);
+      this.scene.add(g);
+    }
+  }
+
+  /**
+   * Distant metropolitan skyline ring encircling the city cleanly 360 degrees
+   * and fading softly into atmospheric haze.
    */
   private buildDistantSkyline() {
     this.skylineMat = new THREE.MeshStandardMaterial({
@@ -1736,30 +2379,29 @@ export class TrafficNetworkSceneController {
       metalness: 0.08,
     });
     const warmMat = new THREE.MeshStandardMaterial({
-      color: 0xafa79b,
+      color: 0xb8a898,
       roughness: 0.92,
       metalness: 0.04,
     });
-    const count = 34;
-    const radiusMin = 128;
-    const radiusMax = 182;
+    const count = 84;
+    const radiusMin = 178;
+    const radiusMax = 278;
     for (let i = 0; i < count; i++) {
-      const angle = (i / count) * Math.PI * 2 + 0.11;
-      const dist = radiusMin + ((i * 37) % 100) / 100 * (radiusMax - radiusMin);
+      const angle = (i / count) * Math.PI * 2 + 0.05;
+      const dist = radiusMin + (((i * 37) % 100) / 100) * (radiusMax - radiusMin);
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
-      if (z > 65 && Math.abs(x) < 42) continue;
 
-      const w = 15 + ((i * 19) % 18);
-      const d = 14 + ((i * 23) % 14);
-      const h = 20 + ((i * 41) % 48);
+      const w = 16 + ((i * 19) % 24);
+      const d = 15 + ((i * 23) % 18);
+      const h = 26 + ((i * 47) % 74);
       const mat = i % 3 === 0 ? warmMat : this.skylineMat;
       const tg = new THREE.Group();
       const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
       base.position.y = h * 0.5 - 0.1;
       tg.add(base);
       if (i % 2 === 0) {
-        const capH = 5 + (i % 4) * 3;
+        const capH = 7 + (i % 5) * 4;
         const cap = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, capH, d * 0.62), mat);
         cap.position.y = h + capH * 0.5 - 0.1;
         tg.add(cap);
@@ -2001,6 +2643,17 @@ export class TrafficNetworkSceneController {
       const metrics = this.engine.getMetrics();
       this.applySignalVisuals(metrics);
 
+      // Subtle animated water shimmer & ripple pulse in Central Fountain Park
+      if (this.fountainRippleMesh) {
+        const s = 1 + ((this.blinkTimer * 0.85) % 1) * 1.45;
+        this.fountainRippleMesh.scale.setScalar(s);
+        const rMat = this.fountainRippleMesh.material as THREE.MeshBasicMaterial;
+        rMat.opacity = Math.max(0, 0.72 * (1 - ((this.blinkTimer * 0.85) % 1)));
+      }
+      if (this.fountainWaterMesh) {
+        this.fountainWaterMesh.rotation.y = this.blinkTimer * 0.4;
+      }
+
       if (this.activePreset === 'cinematic') {
         const t = this.blinkTimer * 0.14;
         _targetPos.set(Math.sin(t) * 68, 30 + Math.sin(t * 1.4) * 8, Math.cos(t) * 62 + 12);
@@ -2044,7 +2697,11 @@ export class TrafficNetworkSceneController {
         }
       }
 
-      this.controls.update();
+      this.applyWasdFreeFly(dt);
+
+      if (!this.rmbLooking) {
+        this.controls.update();
+      }
       this.renderer.render(this.scene, this.camera);
 
       // Live subtle 3D traffic ambience, polite horns (only on real blockage/queue), and emergency siren
@@ -2120,68 +2777,309 @@ export class TrafficNetworkSceneController {
     this.renderer.setSize(width, height);
   }
 
+  private isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      target.isContentEditable
+    );
+  }
+
+  private handleKeyDown(e: KeyboardEvent) {
+    if (this.disposed || this.isEditableTarget(e.target)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const code = e.code;
+    if (
+      code === 'KeyW' ||
+      code === 'KeyA' ||
+      code === 'KeyS' ||
+      code === 'KeyD' ||
+      code === 'KeyQ' ||
+      code === 'KeyE' ||
+      code === 'KeyC' ||
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight' ||
+      code === 'Space' ||
+      code === 'ShiftLeft' ||
+      code === 'ShiftRight'
+    ) {
+      if (code === 'Space' || code.startsWith('Arrow')) {
+        e.preventDefault();
+      }
+      this.pressedKeys.add(code);
+      if (
+        code !== 'ShiftLeft' &&
+        code !== 'ShiftRight' &&
+        (this.activePreset !== 'fly' || this.transitionActive)
+      ) {
+        this.transitionActive = false;
+        this.activePreset = 'fly';
+        this.onFreeFlyActivate?.();
+      }
+    } else if (code === 'KeyR') {
+      this.resetCamera();
+    }
+  }
+
+  private handleKeyUp(e: KeyboardEvent) {
+    this.pressedKeys.delete(e.code);
+  }
+
+  private handlePointerDown(e: PointerEvent) {
+    if (this.disposed) return;
+    if (e.button === 2) {
+      // Roblox Studio-style Right-Mouse-Button freelook
+      this.rmbLooking = true;
+      this.lastLookX = e.clientX;
+      this.lastLookY = e.clientY;
+      this.transitionActive = false;
+      this.controls.enabled = false;
+      this.renderer.domElement.style.cursor = 'grabbing';
+      if (this.activePreset === 'cinematic' || this.activePreset === 'follow') {
+        this.activePreset = 'fly';
+        this.onFreeFlyActivate?.();
+      }
+      this.flyEuler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+    }
+  }
+
+  private handlePointerMove(e: PointerEvent) {
+    if (!this.rmbLooking || this.disposed) return;
+    const dx = e.clientX - this.lastLookX;
+    const dy = e.clientY - this.lastLookY;
+    this.lastLookX = e.clientX;
+    this.lastLookY = e.clientY;
+
+    const sensitivity = 0.0038;
+    this.flyEuler.y -= dx * sensitivity;
+    this.flyEuler.x = THREE.MathUtils.clamp(
+      this.flyEuler.x - dy * sensitivity,
+      -Math.PI / 2 + 0.06,
+      Math.PI / 2 - 0.06,
+    );
+    this.camera.quaternion.setFromEuler(this.flyEuler);
+
+    // Keep OrbitControls target directly in front of camera so LMB orbit / zoom stay smooth
+    this.flyForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    const keepDist = THREE.MathUtils.clamp(
+      this.camera.position.distanceTo(this.controls.target),
+      18,
+      90,
+    );
+    this.controls.target.copy(this.camera.position).addScaledVector(this.flyForward, keepDist);
+  }
+
+  private handlePointerUp(e: PointerEvent) {
+    if (e.button === 2 && this.rmbLooking) {
+      this.stopRmbLook();
+    }
+  }
+
+  private stopRmbLook() {
+    if (!this.rmbLooking) return;
+    this.rmbLooking = false;
+    this.controls.enabled = true;
+    this.renderer.domElement.style.cursor = '';
+  }
+
+  private applyWasdFreeFly(dt: number) {
+    if (dt <= 0) return;
+    let fwd = 0;
+    let right = 0;
+    let up = 0;
+
+    if (this.pressedKeys.has('KeyW') || this.pressedKeys.has('ArrowUp')) fwd += 1;
+    if (this.pressedKeys.has('KeyS') || this.pressedKeys.has('ArrowDown')) fwd -= 1;
+    if (this.pressedKeys.has('KeyD') || this.pressedKeys.has('ArrowRight')) right += 1;
+    if (this.pressedKeys.has('KeyA') || this.pressedKeys.has('ArrowLeft')) right -= 1;
+    if (this.pressedKeys.has('KeyE') || this.pressedKeys.has('Space')) up += 1;
+    if (this.pressedKeys.has('KeyQ') || this.pressedKeys.has('KeyC')) up -= 1;
+
+    const boosting =
+      this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight');
+    const maxSpeed = boosting ? 105 : 42;
+
+    this.flyWish.set(0, 0, 0);
+    if (fwd !== 0 || right !== 0 || up !== 0) {
+      this.camera.getWorldDirection(this.flyForward);
+      if (!this.rmbLooking) {
+        // Horizontal movement parallel to the ground feels super crisp while orbiting
+        this.flyForward.y = 0;
+      }
+      if (this.flyForward.lengthSq() < 1e-6) {
+        this.flyForward.set(0, 0, -1);
+      } else {
+        this.flyForward.normalize();
+      }
+      this.flyRight.crossVectors(this.flyForward, this.flyWorldUp).normalize();
+      this.flyWish
+        .addScaledVector(this.flyForward, fwd)
+        .addScaledVector(this.flyRight, right)
+        .addScaledVector(this.flyWorldUp, up);
+      if (this.flyWish.lengthSq() > 1e-6) {
+        this.flyWish.normalize().multiplyScalar(maxSpeed);
+      }
+    }
+
+    const damping = fwd !== 0 || right !== 0 || up !== 0 ? 10.5 : 8.5;
+    this.flyVelocity.x = THREE.MathUtils.damp(this.flyVelocity.x, this.flyWish.x, damping, dt);
+    this.flyVelocity.y = THREE.MathUtils.damp(this.flyVelocity.y, this.flyWish.y, damping, dt);
+    this.flyVelocity.z = THREE.MathUtils.damp(this.flyVelocity.z, this.flyWish.z, damping, dt);
+
+    if (this.flyVelocity.lengthSq() < 0.0025) {
+      this.flyVelocity.set(0, 0, 0);
+      return;
+    }
+
+    const prevX = this.camera.position.x;
+    const prevY = this.camera.position.y;
+    const prevZ = this.camera.position.z;
+
+    const nextX = THREE.MathUtils.clamp(prevX + this.flyVelocity.x * dt, -240, 240);
+    const nextY = THREE.MathUtils.clamp(prevY + this.flyVelocity.y * dt, 2.2, 185);
+    const nextZ = THREE.MathUtils.clamp(prevZ + this.flyVelocity.z * dt, -200, 200);
+
+    const movedX = nextX - prevX;
+    const movedY = nextY - prevY;
+    const movedZ = nextZ - prevZ;
+
+    this.camera.position.set(nextX, nextY, nextZ);
+    this.controls.target.set(
+      this.controls.target.x + movedX,
+      THREE.MathUtils.clamp(this.controls.target.y + movedY, -4, 150),
+      this.controls.target.z + movedZ,
+    );
+  }
+
+  public setOnFreeFlyActivate(cb?: () => void) {
+    this.onFreeFlyActivate = cb;
+  }
+
   public setCameraPreset(preset: NetworkCameraPreset) {
     this.activePreset = preset;
     this.transitionActive = true;
+    this.flyVelocity.set(0, 0, 0);
   }
 
   public resetCamera() {
     this.activePreset = 'corridor';
     this.transitionActive = true;
+    this.flyVelocity.set(0, 0, 0);
   }
 
   public setLightingMood(mood: NetworkLightingMood) {
-    if (mood === 'dusk') {
-      this.scene.background = new THREE.Color(0x16243b);
-      (this.scene.fog as THREE.FogExp2).color.set(0x232f4a);
-      (this.scene.fog as THREE.FogExp2).density = 0.004;
+    if (mood === 'night') {
+      this.scene.background = new THREE.Color(0x070d1f);
+      (this.scene.fog as THREE.FogExp2).color.set(0x0c162d);
+      (this.scene.fog as THREE.FogExp2).density = 0.0036;
+      this.skyMat.map = this.skyNightTex;
+      this.skyMat.needsUpdate = true;
+      this.groundMat.color.set(0x283636);
+      this.sidewalkMat.color.set(0x475569);
+      this.skylineMat.color.set(0x162238);
+      this.keyLight.color.set(0x8bb4f8);
+      this.keyLight.intensity = 0.65;
+      this.keyLight.position.set(60, 68, -42);
+      this.hemiLight.color.set(0x3a5a8c);
+      this.hemiLight.groundColor.set(0x0d1220);
+      this.hemiLight.intensity = 0.52;
+      this.fillLight.color.set(0x22d3ee);
+      this.fillLight.intensity = 0.36;
+      this.bulbMat.emissiveIntensity = 4.0;
+      if (this.busShelterGlowMat) this.busShelterGlowMat.emissiveIntensity = 2.2;
+      if (this.lightPoolMat) this.lightPoolMat.opacity = 0.64;
+      for (const m of this.facadeMats) m.emissiveIntensity = 1.65;
+      for (const m of this.billboardMats) m.emissiveIntensity = 0.72;
+      this.renderer.toneMappingExposure = 1.02;
+      this.isDusk = true;
+      setHeadlightBeamOpacity(0.62);
+      setEmergencyHaloIntensity(true);
+    } else if (mood === 'dusk') {
+      this.scene.background = new THREE.Color(0x1c2242);
+      (this.scene.fog as THREE.FogExp2).color.set(0x332e54);
+      (this.scene.fog as THREE.FogExp2).density = 0.0034;
       this.skyMat.map = this.skyDuskTex;
       this.skyMat.needsUpdate = true;
-      this.groundMat.color.set(0x4b5c52);
-      this.sidewalkMat.color.set(0x738192);
-      this.skylineMat.color.set(0x243148);
-      this.keyLight.color.set(0xffb870);
-      this.keyLight.intensity = 1.38;
-      this.keyLight.position.set(78, 38, -32);
-      this.hemiLight.color.set(0x6e98d1);
-      this.hemiLight.groundColor.set(0x1a2230);
-      this.hemiLight.intensity = 0.72;
-      this.fillLight.color.set(0x38bdf8);
-      this.fillLight.intensity = 0.48;
+      this.groundMat.color.set(0x525d57);
+      this.sidewalkMat.color.set(0x7c869a);
+      this.skylineMat.color.set(0x313958);
+      this.keyLight.color.set(0xffaa6b);
+      this.keyLight.intensity = 1.52;
+      this.keyLight.position.set(88, 34, -36);
+      this.hemiLight.color.set(0x889fd6);
+      this.hemiLight.groundColor.set(0x211f32);
+      this.hemiLight.intensity = 0.78;
+      this.fillLight.color.set(0xf472b6);
+      this.fillLight.intensity = 0.42;
       this.bulbMat.emissiveIntensity = 3.2;
       if (this.busShelterGlowMat) this.busShelterGlowMat.emissiveIntensity = 1.6;
       if (this.lightPoolMat) this.lightPoolMat.opacity = 0.48;
-      for (const m of this.facadeMats) m.emissiveIntensity = 1.15;
+      for (const m of this.facadeMats) m.emissiveIntensity = 1.18;
+      for (const m of this.billboardMats) m.emissiveIntensity = 0.55;
+      this.renderer.toneMappingExposure = 1.06;
       this.isDusk = true;
       setHeadlightBeamOpacity(0.42);
       setEmergencyHaloIntensity(true);
-      this.applySignalVisuals(this.engine.getMetrics());
+    } else if (mood === 'golden') {
+      // GTA-6-inspired sunlit turquoise-to-coral coastal metropolis golden hour
+      this.scene.background = new THREE.Color(0xdce3e8);
+      (this.scene.fog as THREE.FogExp2).color.set(0xe9d2bd);
+      (this.scene.fog as THREE.FogExp2).density = 0.0020;
+      this.skyMat.map = this.skyGoldenTex;
+      this.skyMat.needsUpdate = true;
+      this.groundMat.color.set(0xfff4e6);
+      this.sidewalkMat.color.set(0xefe6da);
+      this.skylineMat.color.set(0x9caab8);
+      this.keyLight.color.set(0xffcfa0);
+      this.keyLight.intensity = 2.55;
+      this.keyLight.position.set(92, 42, 48);
+      this.hemiLight.color.set(0xbbe4f8);
+      this.hemiLight.groundColor.set(0x6e5f50);
+      this.hemiLight.intensity = 1.12;
+      this.fillLight.color.set(0x7dd3fc);
+      this.fillLight.intensity = 0.65;
+      this.bulbMat.emissiveIntensity = 0.45;
+      if (this.busShelterGlowMat) this.busShelterGlowMat.emissiveIntensity = 0.3;
+      if (this.lightPoolMat) this.lightPoolMat.opacity = 0;
+      for (const m of this.facadeMats) m.emissiveIntensity = 0.14;
+      for (const m of this.billboardMats) m.emissiveIntensity = 0.2;
+      this.renderer.toneMappingExposure = 1.12;
+      this.isDusk = false;
+      setHeadlightBeamOpacity(0.08);
+      setEmergencyHaloIntensity(false);
     } else {
       this.scene.background = new THREE.Color(0xd2e6f7);
       (this.scene.fog as THREE.FogExp2).color.set(0xd2e4f4);
-      (this.scene.fog as THREE.FogExp2).density = 0.0029;
+      (this.scene.fog as THREE.FogExp2).density = 0.0021;
       this.skyMat.map = this.skyDayTex;
       this.skyMat.needsUpdate = true;
       this.groundMat.color.set(0xffffff);
       this.sidewalkMat.color.set(0xe6ebf0);
       this.skylineMat.color.set(0x8fa3b8);
       this.keyLight.color.set(0xfff3d9);
-      this.keyLight.intensity = 2.15;
+      this.keyLight.intensity = 2.2;
       this.keyLight.position.set(62, 82, 54);
       this.hemiLight.color.set(0xd9eeff);
       this.hemiLight.groundColor.set(0x5c685e);
-      this.hemiLight.intensity = 1.05;
+      this.hemiLight.intensity = 1.08;
       this.fillLight.color.set(0x8ec5fc);
-      this.fillLight.intensity = 0.56;
+      this.fillLight.intensity = 0.58;
       this.bulbMat.emissiveIntensity = 0.35;
       if (this.busShelterGlowMat) this.busShelterGlowMat.emissiveIntensity = 0.2;
       if (this.lightPoolMat) this.lightPoolMat.opacity = 0;
       for (const m of this.facadeMats) m.emissiveIntensity = 0.08;
+      for (const m of this.billboardMats) m.emissiveIntensity = 0.14;
+      this.renderer.toneMappingExposure = 1.08;
       this.isDusk = false;
       setHeadlightBeamOpacity(0);
       setEmergencyHaloIntensity(false);
-      this.applySignalVisuals(this.engine.getMetrics());
     }
+    this.applySignalVisuals(this.engine.getMetrics());
   }
 
   public start() {
@@ -2316,11 +3214,20 @@ export class TrafficNetworkSceneController {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    window.removeEventListener('blur', this.onBlurBound);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDownBound);
+    window.removeEventListener('pointermove', this.onPointerMoveBound);
+    window.removeEventListener('pointerup', this.onPointerUpBound);
+    this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenuBound);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLostBound);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
     this.clearEmergencyRouteMeshes();
+    this.skyGoldenTex?.dispose();
     this.skyDayTex?.dispose();
     this.skyDuskTex?.dispose();
+    this.skyNightTex?.dispose();
     this.signalGlowTex?.dispose();
     this.signalGlowTex = null;
     for (const m of this.signalHaloMats) m.dispose();

@@ -48,7 +48,7 @@ const PROGRESSION: ChordDef[] = [
 ];
 
 const CHORD_DURATION_MS = 5600;
-const BASE_MUSIC_LEVEL = 0.24;
+const BASE_MUSIC_LEVEL = 0.48;
 
 class MusicEngine {
   private ctx: AudioContext | null = null;
@@ -83,26 +83,26 @@ class MusicEngine {
     try {
       const ctx = new Ctx();
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-18, ctx.currentTime);
-      compressor.knee.setValueAtTime(20, ctx.currentTime);
-      compressor.ratio.setValueAtTime(3, ctx.currentTime);
-      compressor.attack.setValueAtTime(0.015, ctx.currentTime);
-      compressor.release.setValueAtTime(0.24, ctx.currentTime);
+      compressor.threshold.setValueAtTime(-10, ctx.currentTime);
+      compressor.knee.setValueAtTime(12, ctx.currentTime);
+      compressor.ratio.setValueAtTime(4, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.01, ctx.currentTime);
+      compressor.release.setValueAtTime(0.2, ctx.currentTime);
 
       const busGain = ctx.createGain();
       busGain.gain.setValueAtTime(0.0001, ctx.currentTime);
 
-      // Warm low-pass filter slowly modulated by an LFO for breathing ambient texture
+      // Warm low-pass filter slowly modulated by an LFO for silky ambient texture
       const padFilter = ctx.createBiquadFilter();
       padFilter.type = 'lowpass';
-      padFilter.frequency.setValueAtTime(920, ctx.currentTime);
-      padFilter.Q.setValueAtTime(0.7, ctx.currentTime);
+      padFilter.frequency.setValueAtTime(780, ctx.currentTime);
+      padFilter.Q.setValueAtTime(0.65, ctx.currentTime);
 
       const lfoOsc = ctx.createOscillator();
       const lfoGain = ctx.createGain();
       lfoOsc.type = 'sine';
-      lfoOsc.frequency.setValueAtTime(0.09, ctx.currentTime);
-      lfoGain.gain.setValueAtTime(310, ctx.currentTime);
+      lfoOsc.frequency.setValueAtTime(0.075, ctx.currentTime);
+      lfoGain.gain.setValueAtTime(240, ctx.currentTime);
       lfoOsc.connect(lfoGain);
       lfoGain.connect(padFilter.frequency);
       lfoOsc.start(ctx.currentTime);
@@ -242,11 +242,11 @@ class MusicEngine {
       o2.detune.setValueAtTime(6 - (i % 2) * 3, now);
 
       const sawTrim = ctx.createGain();
-      sawTrim.gain.setValueAtTime(0.22, now);
+      sawTrim.gain.setValueAtTime(0.1, now);
 
       env.gain.setValueAtTime(0.0001, now);
-      env.gain.linearRampToValueAtTime(perNote, now + 1.4);
-      env.gain.setTargetAtTime(perNote * 0.72, now + 2.4, 1.1);
+      env.gain.linearRampToValueAtTime(perNote, now + 1.55);
+      env.gain.setTargetAtTime(perNote * 0.72, now + 2.6, 1.15);
       env.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
 
       o1.connect(env);
@@ -293,15 +293,15 @@ class MusicEngine {
     overtone.frequency.setValueAtTime(freq * 2, now);
 
     const overGain = ctx.createGain();
-    overGain.gain.setValueAtTime(0.14, now);
+    overGain.gain.setValueAtTime(0.1, now);
 
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(2600, now);
-    filter.frequency.exponentialRampToValueAtTime(680, now + 1.4);
+    filter.frequency.setValueAtTime(2200, now);
+    filter.frequency.exponentialRampToValueAtTime(580, now + 1.5);
 
     env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(gainLevel, now + 0.018);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + 1.55);
+    env.gain.linearRampToValueAtTime(gainLevel, now + 0.028);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
 
     osc.connect(filter);
     overtone.connect(overGain);
@@ -374,13 +374,13 @@ class MusicEngine {
   }
 
   public setMasterVolume(next: number) {
-    this.masterVolume = Number.isFinite(next) ? Math.max(0, Math.min(1, next)) : 0.85;
-    this.syncVolume(0.05);
+    this.masterVolume = Number.isFinite(next) ? Math.max(0, Math.min(1.5, next)) : 1.0;
+    this.syncVolume(0.04);
   }
 
   public setMusicVolume(next: number) {
-    this.musicVolume = Number.isFinite(next) ? Math.max(0, Math.min(1, next)) : 0.45;
-    this.syncVolume(0.05);
+    this.musicVolume = Number.isFinite(next) ? Math.max(0, Math.min(1.5, next)) : 0.65;
+    this.syncVolume(0.04);
   }
 
   public getMusicVolume(): number {
