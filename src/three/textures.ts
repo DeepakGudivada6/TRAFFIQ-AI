@@ -1072,3 +1072,18 @@ export function createHotelSignTexture(maxAnisotropy: number): THREE.CanvasTextu
   tex.anisotropy = maxAnisotropy;
   return tex;
 }
+
+/** Soft warm radial light-pool texture for streetlamps at dusk and night */
+export function createLightPoolTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(128, 128);
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(255, 214, 132, 0.94)');
+  grad.addColorStop(0.42, 'rgba(255, 198, 102, 0.36)');
+  grad.addColorStop(0.75, 'rgba(255, 184, 88, 0.10)');
+  grad.addColorStop(1, 'rgba(255, 184, 88, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

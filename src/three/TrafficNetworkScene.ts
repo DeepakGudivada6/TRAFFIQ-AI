@@ -42,6 +42,7 @@ import {
   createHotelSignTexture,
   createIndianSignTexture,
   createKerbStripeTexture,
+  createLightPoolTexture,
   createMallSignTexture,
   createPetrolCanopyTexture,
   createRoadArrowTexture,
@@ -63,6 +64,14 @@ import { soundEngine } from '../utils/soundEngine';
 import type { SignalPhase } from '../types/traffic';
 
 export type NetworkCameraPreset =
+  | 'main_junction'
+  | 'north_approach'
+  | 'south_approach'
+  | 'east_approach'
+  | 'west_approach'
+  | 'topdown'
+  | 'wide_view'
+  | 'low_angle'
   | 'corridor'
   | 'cinematic'
   | 'junction_a'
@@ -71,8 +80,21 @@ export type NetworkCameraPreset =
   | 'crosswalk'
   | 'driver'
   | 'follow'
-  | 'topdown'
   | 'fly';
+
+export const ORDERED_CAMERA_VIEWPOINTS: ReadonlyArray<{
+  id: NetworkCameraPreset;
+  label: string;
+}> = [
+  { id: 'main_junction', label: 'Main Junction' },
+  { id: 'north_approach', label: 'North Approach' },
+  { id: 'south_approach', label: 'South Approach' },
+  { id: 'east_approach', label: 'East Approach' },
+  { id: 'west_approach', label: 'West Approach' },
+  { id: 'topdown', label: 'Top View' },
+  { id: 'wide_view', label: 'Wide View' },
+  { id: 'low_angle', label: 'Low Angle' },
+];
 
 export type NetworkLightingMood = 'golden' | 'daylight' | 'dusk' | 'night';
 export type NetworkRenderQuality = 'standard' | 'eco';
@@ -104,15 +126,24 @@ const CAMERA_PRESETS: Record<
   NetworkCameraPreset,
   { pos: [number, number, number]; target: [number, number, number] }
 > = {
-  corridor: { pos: [4, 58, 92], target: [0, 0, -2] },
+  // 8 ordered primary viewpoints (all checked clear of buildings, trees & gantries)
+  main_junction: { pos: [INT_A_X - 28, 24, 30], target: [INT_A_X, 1.2, 0] },
+  north_approach: { pos: [INT_A_X + 4.5, 11.5, -42], target: [INT_A_X, 2.2, -2] },
+  south_approach: { pos: [INT_A_X - 4.5, 11.5, 42], target: [INT_A_X, 2.2, 2] },
+  east_approach: { pos: [INT_A_X + 36, 11.5, 4.5], target: [INT_A_X, 2.2, 0] },
+  west_approach: { pos: [INT_A_X - 42, 11.5, -4.5], target: [INT_A_X, 2.2, 0] },
+  topdown: { pos: [0, 122, 6], target: [0, 0, 0] },
+  wide_view: { pos: [4, 56, 94], target: [0, 0, -2] },
+  low_angle: { pos: [INT_A_X - 22, 4.8, 20.5], target: [INT_A_X + 2, 2.5, -6] },
+  // Legacy aliases retained for full compatibility
+  corridor: { pos: [4, 56, 94], target: [0, 0, -2] },
   cinematic: { pos: [38, 36, 72], target: [0, 2, -2] },
-  junction_a: { pos: [INT_A_X + 26, 26, 30], target: [INT_A_X, 0.5, 0] },
+  junction_a: { pos: [INT_A_X - 28, 24, 30], target: [INT_A_X, 1.2, 0] },
   junction_b: { pos: [INT_B_X - 24, 26, 30], target: [INT_B_X, 0.5, 0] },
   link: { pos: [INT_A_X - 6, 13, 24], target: [16, 1.5, 0] },
-  crosswalk: { pos: [INT_A_X - 22, 5.2, 21.5], target: [INT_A_X + 2, 1.4, -4] },
+  crosswalk: { pos: [INT_A_X - 22, 4.8, 20.5], target: [INT_A_X + 2, 2.5, -6] },
   driver: { pos: [INT_A_X - 36, 2.35, -2.25], target: [INT_A_X + 12, 1.9, -2.25] },
   follow: { pos: [-18, 9.5, 18], target: [0, 1.4, 0] },
-  topdown: { pos: [0, 118, 8], target: [0, 0, 0] },
   fly: { pos: [-46, 22, 56], target: [6, 5, -14] },
 };
 
@@ -414,6 +445,9 @@ export class TrafficNetworkSceneController {
   private sidewalkMat!: THREE.MeshStandardMaterial;
   private bulbMat!: THREE.MeshStandardMaterial;
   private lightPoolMat!: THREE.MeshBasicMaterial;
+  private lightPoolTex: THREE.CanvasTexture | null = null;
+  private lampHaloSpriteMat: THREE.SpriteMaterial | null = null;
+  private aviationBeaconMat: THREE.MeshStandardMaterial | null = null;
   private facadeMats: THREE.MeshStandardMaterial[] = [];
   private billboardMats: THREE.MeshStandardMaterial[] = [];
   private skylineMat!: THREE.MeshStandardMaterial;
@@ -431,13 +465,22 @@ export class TrafficNetworkSceneController {
   private clock = new THREE.Clock();
   private frameId = 0;
   private disposed = false;
-  private activePreset: NetworkCameraPreset | null = null;
+  private activePreset: NetworkCameraPreset | null = 'main_junction';
   private transitionActive = false;
+  private transitionElapsed = 0;
+  private readonly transitionDurationSec = 1.0;
+  private transitionStartPos = new THREE.Vector3();
+  private transitionStartTarget = new THREE.Vector3();
+  private transitionEndPos = new THREE.Vector3();
+  private transitionEndTarget = new THREE.Vector3();
+  private freeCameraEnabled = false;
+  private onViewpointChange?: (preset: NetworkCameraPreset, index: number) => void;
   private metricsTimer = 0;
   private blinkTimer = 0;
   private hornCooldownSec = 4.5;
   private prevBlockedCount = 0;
   private prevPedSignals: Partial<Record<IntersectionId, PedestrianSignal>> = {};
+  private prevSignalPhases: Partial<Record<string, SignalPhase>> = {};
   private onSnapshot?: (metrics: TrafficMetricsSnapshot, vehicles: SimVehicleEntity[]) => void;
   private onFreeFlyActivate?: () => void;
   private pressedKeys = new Set<string>();
@@ -481,7 +524,7 @@ export class TrafficNetworkSceneController {
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(50, width / height, 0.5, 680);
-    this.camera.position.set(...CAMERA_PRESETS.corridor.pos);
+    this.camera.position.set(...CAMERA_PRESETS.main_junction.pos);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -511,16 +554,22 @@ export class TrafficNetworkSceneController {
     this.controls.maxPolarAngle = Math.PI / 2 - 0.03;
     this.controls.minDistance = 8;
     this.controls.maxDistance = 260;
+    // Unrestricted mouse rotation & pan disabled by default; user toggles Free Camera to enable
+    this.controls.enableRotate = false;
+    this.controls.enablePan = false;
+    this.controls.enableZoom = true;
     this.controls.mouseButtons = {
       LEFT: THREE.MOUSE.ROTATE,
       MIDDLE: THREE.MOUSE.PAN,
       RIGHT: THREE.MOUSE.PAN,
     };
-    this.controls.target.set(...CAMERA_PRESETS.corridor.target);
+    this.controls.target.set(...CAMERA_PRESETS.main_junction.target);
     this.controls.addEventListener('start', () => {
-      this.transitionActive = false;
-      if (this.activePreset === 'cinematic' || this.activePreset === 'follow') {
-        this.activePreset = null;
+      if (this.freeCameraEnabled) {
+        this.transitionActive = false;
+        if (this.activePreset === 'cinematic' || this.activePreset === 'follow') {
+          this.activePreset = null;
+        }
       }
     });
 
@@ -866,6 +915,9 @@ export class TrafficNetworkSceneController {
         transparent: true,
         opacity: 0.22,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -2,
       });
       const hatchSpan = roadW * 1.18;
       const hatchGeo = new THREE.PlaneGeometry(hatchSpan, 0.14);
@@ -939,37 +991,42 @@ export class TrafficNetworkSceneController {
       placeArrow(cx + 18.5, LANE_OFFSETS[1], Math.PI / 2, false);
 
       // Overhead Indian green directional signal gantries (4 per intersection)
+      // Each pole stands on the outer left sidewalk (±10.2m) and lamps strictly FACE approaching traffic!
       const isA = intDef.id === 'INT_A';
+      // North approach (drives +Z South) -> lamps face -Z (rotY = Math.PI)
       this.buildSignalGantry(
         intDef.id,
         'NS',
-        cx + 4.8,
+        cx + 5.4,
         -11.4,
-        0,
+        Math.PI,
         createIndianSignTexture(isA ? 'BENZ CIRCLE · INT-A' : 'MG ROAD LINK · INT-B', maxAniso),
       );
+      // South approach (drives -Z North) -> lamps face +Z (rotY = 0)
       this.buildSignalGantry(
         intDef.id,
         'NS',
-        cx - 4.8,
+        cx - 5.4,
         11.4,
-        Math.PI,
+        0,
         createIndianSignTexture(isA ? 'SOUTH CORRIDOR · INT-A' : 'STATION ROAD · INT-B', maxAniso),
       );
+      // West approach (drives +X East) -> lamps face -X (rotY = -Math.PI / 2)
       this.buildSignalGantry(
         intDef.id,
         'EW',
         cx - 11.4,
-        -4.8,
-        Math.PI / 2,
+        -5.4,
+        -Math.PI / 2,
         createIndianSignTexture(isA ? 'WEST ARTERIAL · INT-A' : 'CENTRAL LINK · FROM A', maxAniso),
       );
+      // East approach (drives -X West) -> lamps face +X (rotY = Math.PI / 2)
       this.buildSignalGantry(
         intDef.id,
         'EW',
         cx + 11.4,
-        4.8,
-        -Math.PI / 2,
+        5.4,
+        Math.PI / 2,
         createIndianSignTexture(isA ? 'CENTRAL LINK · TO B' : 'EAST BYPASS · INT-B', maxAniso),
       );
 
@@ -999,78 +1056,102 @@ export class TrafficNetworkSceneController {
   ) {
     const group = new THREE.Group();
     const steelMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
+      color: 0x5f6b7a,
       roughness: 0.42,
       metalness: 0.72,
     });
+    // Realistic dark-grey signal housing
     const housingMat = new THREE.MeshStandardMaterial({
-      color: 0x111827,
-      roughness: 0.55,
-      metalness: 0.35,
+      color: 0x2b3038,
+      roughness: 0.52,
+      metalness: 0.3,
     });
 
+    // Pole anchored at local x = -4.8 so it sits cleanly on the left outer sidewalk (±10.2m)
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 6.8, 10), steelMat);
-    pole.position.set(4.8, 3.4, 0);
+    pole.position.set(-4.8, 3.4, 0);
     pole.castShadow = !this.isSoftwareGl;
     group.add(pole);
 
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.26, 0.26), steelMat);
-    arm.position.set(1.4, 6.5, 0);
+    // Cantilever arm extending from pole (-4.8) across both approaching lanes (+2.2)
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.26, 0.26), steelMat);
+    arm.position.set(-1.3, 6.5, 0);
     group.add(arm);
 
     const signBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(4.6, 1.15, 0.14),
+      new THREE.BoxGeometry(4.4, 1.12, 0.14),
       new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.48, metalness: 0.12 }),
     );
-    signBoard.position.set(0.6, 7.15, 0.12);
+    signBoard.position.set(-0.9, 7.18, 0.12);
     group.add(signBoard);
 
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.78, 0.48), housingMat);
-    box.position.set(2.2, 5.4, 0.18);
-    group.add(box);
+    // Primary VERTICAL traffic signal head (Top: RED, Middle: YELLOW, Bottom: GREEN)
+    const vBox = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.84, 0.46), housingMat);
+    vBox.position.set(0.45, 5.4, 0.18);
+    group.add(vBox);
+
+    // Auxiliary HORIZONTAL traffic signal head (Left: RED, Middle: YELLOW, Right: GREEN)
+    const hBox = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.62, 0.44), housingMat);
+    hBox.position.set(-2.35, 5.95, 0.18);
+    group.add(hBox);
 
     const redMat = new THREE.MeshStandardMaterial({
-      color: 0x450a0a,
-      emissive: 0xef4444,
-      emissiveIntensity: 0.1,
-      roughness: 0.2,
+      color: 0x3b0b0b,
+      emissive: 0xff2020,
+      emissiveIntensity: 0.04,
+      roughness: 0.18,
     });
     const amberMat = new THREE.MeshStandardMaterial({
-      color: 0x451a03,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 0.1,
-      roughness: 0.2,
+      color: 0x3d2a05,
+      emissive: 0xffc928,
+      emissiveIntensity: 0.04,
+      roughness: 0.18,
     });
     const greenMat = new THREE.MeshStandardMaterial({
-      color: 0x052e16,
-      emissive: 0x22c55e,
-      emissiveIntensity: 0.1,
-      roughness: 0.2,
+      color: 0x063016,
+      emissive: 0x20e060,
+      emissiveIntensity: 0.04,
+      roughness: 0.18,
     });
 
     const lampGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.12, 12);
     lampGeo.rotateX(Math.PI / 2);
+    // Vertical head lamps facing local +Z
     const rLamp = new THREE.Mesh(lampGeo, redMat);
-    rLamp.position.set(2.2, 5.95, 0.43);
+    rLamp.position.set(0.45, 5.95, 0.42);
     const aLamp = new THREE.Mesh(lampGeo, amberMat);
-    aLamp.position.set(2.2, 5.4, 0.43);
+    aLamp.position.set(0.45, 5.4, 0.42);
     const gLamp = new THREE.Mesh(lampGeo, greenMat);
-    gLamp.position.set(2.2, 4.85, 0.43);
+    gLamp.position.set(0.45, 4.85, 0.42);
     group.add(rLamp, aLamp, gLamp);
 
-    // Projecting anti-glare signal visor hoods above each lens
+    // Horizontal head lamps facing local +Z (strictly Left RED | Center YELLOW | Right GREEN)
+    const hrLamp = new THREE.Mesh(lampGeo, redMat);
+    hrLamp.position.set(-2.9, 5.95, 0.41);
+    const haLamp = new THREE.Mesh(lampGeo, amberMat);
+    haLamp.position.set(-2.35, 5.95, 0.41);
+    const hgLamp = new THREE.Mesh(lampGeo, greenMat);
+    hgLamp.position.set(-1.8, 5.95, 0.41);
+    group.add(hrLamp, haLamp, hgLamp);
+
+    // Projecting anti-glare signal visor hoods above each vertical & horizontal lens
     const visorGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.22, 12, 1, true, -Math.PI * 0.15, Math.PI * 1.3);
     visorGeo.rotateX(Math.PI / 2);
     visorGeo.rotateZ(Math.PI * 0.5);
     const visorMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.7,
-      metalness: 0.25,
+      color: 0x1e242c,
+      roughness: 0.72,
+      metalness: 0.2,
       side: THREE.DoubleSide,
     });
     for (const ly of [5.95, 5.4, 4.85]) {
       const visor = new THREE.Mesh(visorGeo, visorMat);
-      visor.position.set(2.2, ly + 0.01, 0.51);
+      visor.position.set(0.45, ly + 0.01, 0.5);
+      group.add(visor);
+    }
+    for (const lx of [-2.9, -2.35, -1.8]) {
+      const visor = new THREE.Mesh(visorGeo, visorMat);
+      visor.position.set(lx, 5.96, 0.49);
       group.add(visor);
     }
 
@@ -1089,17 +1170,26 @@ export class TrafficNetworkSceneController {
       this.signalHaloMats.push(m);
       return m;
     };
-    const redHalo = makeHaloMat(0xff3b30);
-    const amberHalo = makeHaloMat(0xfbbf24);
-    const greenHalo = makeHaloMat(0x22c55e);
-    const haloGeo = new THREE.PlaneGeometry(0.95, 0.95);
+    const redHalo = makeHaloMat(0xff2020);
+    const amberHalo = makeHaloMat(0xffc928);
+    const greenHalo = makeHaloMat(0x20e060);
+    const haloGeo = new THREE.PlaneGeometry(0.98, 0.98);
     const rHalo = new THREE.Mesh(haloGeo, redHalo);
-    rHalo.position.set(2.2, 5.95, 0.505);
+    rHalo.position.set(0.45, 5.95, 0.5);
     const aHalo = new THREE.Mesh(haloGeo, amberHalo);
-    aHalo.position.set(2.2, 5.4, 0.505);
+    aHalo.position.set(0.45, 5.4, 0.5);
     const gHalo = new THREE.Mesh(haloGeo, greenHalo);
-    gHalo.position.set(2.2, 4.85, 0.505);
+    gHalo.position.set(0.45, 4.85, 0.5);
     group.add(rHalo, aHalo, gHalo);
+
+    const hHaloGeo = new THREE.PlaneGeometry(0.76, 0.76);
+    const hrHalo = new THREE.Mesh(hHaloGeo, redHalo);
+    hrHalo.position.set(-2.9, 5.95, 0.49);
+    const haHalo = new THREE.Mesh(hHaloGeo, amberHalo);
+    haHalo.position.set(-2.35, 5.95, 0.49);
+    const hgHalo = new THREE.Mesh(hHaloGeo, greenHalo);
+    hgHalo.position.set(-1.8, 5.95, 0.49);
+    group.add(hrHalo, haHalo, hgHalo);
 
     this.vehicleSignalRigs.push({
       intersectionId,
@@ -1205,21 +1295,19 @@ export class TrafficNetworkSceneController {
       [INT_B_X, 44, 0],
     ];
 
-    // Procedural warm radial light-pool texture (fades in smoothly during Dusk mood)
-    const poolCanvas = document.createElement('canvas');
-    poolCanvas.width = 128;
-    poolCanvas.height = 128;
-    const pctx = poolCanvas.getContext('2d')!;
-    const grad = pctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    grad.addColorStop(0, 'rgba(255, 210, 122, 0.92)');
-    grad.addColorStop(0.45, 'rgba(255, 198, 102, 0.34)');
-    grad.addColorStop(1, 'rgba(255, 198, 102, 0)');
-    pctx.fillStyle = grad;
-    pctx.fillRect(0, 0, 128, 128);
-    const poolTex = new THREE.CanvasTexture(poolCanvas);
-    poolTex.colorSpace = THREE.SRGBColorSpace;
+    // Procedural warm radial light-pool texture (fades in smoothly during Dusk/Night mood)
+    const poolTex = createLightPoolTexture();
+    this.lightPoolTex = poolTex;
     this.lightPoolMat = new THREE.MeshBasicMaterial({
       map: poolTex,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.lampHaloSpriteMat = new THREE.SpriteMaterial({
+      map: poolTex,
+      color: 0xffd280,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -1240,6 +1328,15 @@ export class TrafficNetworkSceneController {
       const l2 = l1.clone();
       l2.position.x = 1.2;
       g.add(l1, l2);
+
+      // Soft warm bloom halos around streetlamp fixtures at dusk/night
+      const h1 = new THREE.Sprite(this.lampHaloSpriteMat);
+      h1.position.set(-1.2, 7.4, 0);
+      h1.scale.set(2.8, 2.8, 1);
+      const h2 = new THREE.Sprite(this.lampHaloSpriteMat);
+      h2.position.set(1.2, 7.4, 0);
+      h2.scale.set(2.8, 2.8, 1);
+      g.add(h1, h2);
 
       const pool = new THREE.Mesh(poolGeo, this.lightPoolMat);
       pool.rotation.x = -Math.PI / 2;
@@ -1404,7 +1501,14 @@ export class TrafficNetworkSceneController {
     });
     const benchMat = new THREE.MeshStandardMaterial({ color: 0x8d5b34, roughness: 0.78, metalness: 0.08 });
     const yellowBandMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42, metalness: 0.12 });
-    const grateMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.72, metalness: 0.68 });
+    const grateMat = new THREE.MeshStandardMaterial({
+      color: 0x1e242c,
+      roughness: 0.72,
+      metalness: 0.68,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    });
     this.busShelterGlowMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       emissive: 0xfff0c4,
@@ -1608,6 +1712,7 @@ export class TrafficNetworkSceneController {
     const solarMat = new THREE.MeshPhysicalMaterial({ color: 0x0f2744, roughness: 0.16, metalness: 0.65, clearcoat: 0.9 });
     const tankMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4, metalness: 0.14 });
     const beaconRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.2 });
+    this.aviationBeaconMat = beaconRedMat;
     const glassRailMat = new THREE.MeshPhysicalMaterial({ color: 0x93c5fd, roughness: 0.08, metalness: 0.15, transparent: true, opacity: 0.44 });
     const skylightMat = new THREE.MeshPhysicalMaterial({ color: 0x7dd3fc, roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.65, clearcoat: 1.0 });
     const helipadMat = new THREE.MeshStandardMaterial({
@@ -2413,23 +2518,35 @@ export class TrafficNetworkSceneController {
   }
 
   private applySignalVisuals(metrics: TrafficMetricsSnapshot) {
-    const haloPeak = this.isDusk ? 0.92 : 0.42;
+    const haloPeak = this.isDusk ? 0.96 : 0.46;
     for (const rig of this.vehicleSignalRigs) {
       const snap = metrics.intersections[rig.intersectionId];
       const p: SignalPhase = rig.axis === 'NS' ? snap.nsPhase : snap.ewPhase;
-      rig.red.emissiveIntensity = p === 'RED' ? 2.6 : 0.08;
-      rig.amber.emissiveIntensity = p === 'AMBER' ? 2.6 : 0.08;
-      rig.green.emissiveIntensity = p === 'GREEN' ? 2.6 : 0.08;
+      rig.red.emissiveIntensity = p === 'RED' ? 2.8 : 0.04;
+      rig.amber.emissiveIntensity = p === 'AMBER' ? 2.8 : 0.04;
+      rig.green.emissiveIntensity = p === 'GREEN' ? 2.8 : 0.04;
       rig.redHalo.opacity = p === 'RED' ? haloPeak : 0;
       rig.amberHalo.opacity = p === 'AMBER' ? haloPeak : 0;
       rig.greenHalo.opacity = p === 'GREEN' ? haloPeak : 0;
     }
     const isRunning = this.engine.runState === 'running';
+    for (const rig of this.vehicleSignalRigs) {
+      const snap = metrics.intersections[rig.intersectionId];
+      const p: SignalPhase = rig.axis === 'NS' ? snap.nsPhase : snap.ewPhase;
+      const key = `${rig.intersectionId}_${rig.axis}`;
+      const prev = this.prevSignalPhases[key];
+      if (isRunning && prev && prev !== p && p === 'GREEN') {
+        const pan = rig.intersectionId === 'INT_A' ? -0.24 : 0.24;
+        soundEngine.play('signalChime', { pan, gainScale: 0.55 });
+      }
+      this.prevSignalPhases[key] = p;
+    }
     for (const rig of this.pedSignalRigs) {
       const ped: PedestrianSignal = metrics.intersections[rig.intersectionId].pedestrianSignal;
       const prev = this.prevPedSignals[rig.intersectionId];
       if (isRunning && prev && prev !== 'WALK' && ped === 'WALK') {
-        soundEngine.play('pedWalk');
+        const pan = rig.intersectionId === 'INT_A' ? -0.26 : 0.26;
+        soundEngine.play('pedWalk', { pan, gainScale: 0.78 });
       }
       this.prevPedSignals[rig.intersectionId] = ped;
 
@@ -2602,11 +2719,17 @@ export class TrafficNetworkSceneController {
         this.scene.add(group);
       }
       const pos = this.engine.getInterpolatedPedPosition(p, alpha);
-      const groundY = p.state === 'waiting' ? 0.22 : 0.02;
+      // Raised sidewalk height (0.22m) for footpath/curb/exit pedestrians; road level (0.02m) on zebra or road margin
+      const groundY = p.state === 'crossing' || p.state === 'walking_shoulder' ? 0.02 : 0.22;
       entry.group.position.set(pos.x, groundY, pos.z);
       entry.group.rotation.y = p.heading;
 
-      if (p.state === 'crossing') {
+      const isWalking =
+        p.state === 'crossing' ||
+        p.state === 'walking_footpath' ||
+        p.state === 'walking_exit' ||
+        p.state === 'walking_shoulder';
+      if (isWalking) {
         const swing = Math.sin(p.progress * 3.8) * 0.42;
         entry.leftLeg.rotation.x = swing;
         entry.rightLeg.rotation.x = -swing;
@@ -2654,6 +2777,14 @@ export class TrafficNetworkSceneController {
         this.fountainWaterMesh.rotation.y = this.blinkTimer * 0.4;
       }
 
+      // Smoothly pulse rooftop aviation warning beacons (stronger contrast at dusk/night)
+      if (this.aviationBeaconMat) {
+        const pulse = Math.pow(0.5 + 0.5 * Math.sin(this.blinkTimer * 3.1), 3);
+        this.aviationBeaconMat.emissiveIntensity = this.isDusk
+          ? 0.45 + pulse * 3.4
+          : 0.2 + pulse * 1.1;
+      }
+
       if (this.activePreset === 'cinematic') {
         const t = this.blinkTimer * 0.14;
         _targetPos.set(Math.sin(t) * 68, 30 + Math.sin(t * 1.4) * 8, Math.cos(t) * 62 + 12);
@@ -2682,17 +2813,14 @@ export class TrafficNetworkSceneController {
           this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, _targetLook.y, 5.0, dt);
           this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, _targetLook.z, 5.0, dt);
         }
-      } else if (this.transitionActive && this.activePreset) {
-        const preset = CAMERA_PRESETS[this.activePreset];
-        _targetPos.set(...preset.pos);
-        _targetLook.set(...preset.target);
-        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _targetPos.x, 5, dt);
-        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _targetPos.y, 5, dt);
-        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _targetPos.z, 5, dt);
-        this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, _targetLook.x, 5, dt);
-        this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, _targetLook.y, 5, dt);
-        this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, _targetLook.z, 5, dt);
-        if (this.camera.position.distanceTo(_targetPos) < 0.35) {
+      } else if (this.transitionActive) {
+        this.transitionElapsed += dt;
+        const u = Math.min(1, this.transitionElapsed / this.transitionDurationSec);
+        // Smooth cubic ease-in-out (~1.0s) — never overlaps previous transition
+        const eased = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+        this.camera.position.lerpVectors(this.transitionStartPos, this.transitionEndPos, eased);
+        this.controls.target.lerpVectors(this.transitionStartTarget, this.transitionEndTarget, eased);
+        if (u >= 1) {
           this.transitionActive = false;
         }
       }
@@ -2724,14 +2852,22 @@ export class TrafficNetworkSceneController {
 
         const blockedCount = this.engine.getBlockedLanes().length;
         if (blockedCount > this.prevBlockedCount && this.hornCooldownSec <= 2.5) {
-          soundEngine.play('carHorn');
+          soundEngine.play('carHorn', { pan: Math.random() * 0.5 - 0.25 });
           this.hornCooldownSec = 6.5;
         }
         this.prevBlockedCount = blockedCount;
 
         if (metrics.queuedVehicles >= 14 && this.hornCooldownSec <= 0) {
-          soundEngine.play(hasHeavyQueued && Math.random() > 0.5 ? 'busHorn' : 'carHorn');
-          this.hornCooldownSec = 9.5 + Math.random() * 6.0;
+          const r = Math.random();
+          const pan = r * 0.7 - 0.35;
+          if (hasHeavyQueued && r > 0.62) {
+            soundEngine.play('busHorn', { pan });
+          } else if (r < 0.34) {
+            soundEngine.play('autoHorn', { pan });
+          } else {
+            soundEngine.play('carHorn', { pan });
+          }
+          this.hornCooldownSec = 9.0 + Math.random() * 5.5;
         }
       }
 
@@ -2792,6 +2928,17 @@ export class TrafficNetworkSceneController {
     if (this.disposed || this.isEditableTarget(e.target)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const code = e.code;
+    // Left / Right arrows switch ordered camera viewpoints when Free Camera mode is off
+    if (!this.freeCameraEnabled && (code === 'ArrowLeft' || code === 'ArrowRight')) {
+      e.preventDefault();
+      this.stepCameraViewpoint(code === 'ArrowRight' ? 1 : -1);
+      return;
+    }
+    if (code === 'KeyR') {
+      this.resetCamera();
+      return;
+    }
+    if (!this.freeCameraEnabled) return;
     if (
       code === 'KeyW' ||
       code === 'KeyA' ||
@@ -2821,8 +2968,6 @@ export class TrafficNetworkSceneController {
         this.activePreset = 'fly';
         this.onFreeFlyActivate?.();
       }
-    } else if (code === 'KeyR') {
-      this.resetCamera();
     }
   }
 
@@ -2831,7 +2976,7 @@ export class TrafficNetworkSceneController {
   }
 
   private handlePointerDown(e: PointerEvent) {
-    if (this.disposed) return;
+    if (this.disposed || !this.freeCameraEnabled) return;
     if (e.button === 2) {
       // Roblox Studio-style Right-Mouse-Button freelook
       this.rmbLooking = true;
@@ -2960,16 +3105,65 @@ export class TrafficNetworkSceneController {
     this.onFreeFlyActivate = cb;
   }
 
+  public setOnViewpointChange(cb?: (preset: NetworkCameraPreset, index: number) => void) {
+    this.onViewpointChange = cb;
+  }
+
+  public setFreeCameraEnabled(enabled: boolean) {
+    this.freeCameraEnabled = enabled;
+    this.controls.enableRotate = enabled;
+    this.controls.enablePan = enabled;
+    this.controls.enableZoom = true;
+    if (!enabled) {
+      this.pressedKeys.clear();
+      this.stopRmbLook();
+      this.flyVelocity.set(0, 0, 0);
+    }
+  }
+
+  public isFreeCameraEnabled(): boolean {
+    return this.freeCameraEnabled;
+  }
+
+  public getCameraViewpointIndex(): number {
+    const idx = ORDERED_CAMERA_VIEWPOINTS.findIndex((v) => v.id === this.activePreset);
+    return idx >= 0 ? idx : 0;
+  }
+
+  public getCameraViewpointCount(): number {
+    return ORDERED_CAMERA_VIEWPOINTS.length;
+  }
+
+  public stepCameraViewpoint(delta: 1 | -1) {
+    const count = ORDERED_CAMERA_VIEWPOINTS.length;
+    const current = this.getCameraViewpointIndex();
+    const nextIdx = (current + delta + count) % count;
+    const nextPreset = ORDERED_CAMERA_VIEWPOINTS[nextIdx].id;
+    this.setCameraPreset(nextPreset);
+  }
+
   public setCameraPreset(preset: NetworkCameraPreset) {
+    const targetDef = CAMERA_PRESETS[preset];
+    if (!targetDef) return;
     this.activePreset = preset;
-    this.transitionActive = true;
     this.flyVelocity.set(0, 0, 0);
+    if (preset === 'cinematic' || preset === 'follow') {
+      this.transitionActive = false;
+    } else {
+      // Smooth 1.0s non-overlapping cubic ease transition from current pose to preset
+      this.transitionStartPos.copy(this.camera.position);
+      this.transitionStartTarget.copy(this.controls.target);
+      this.transitionEndPos.set(...targetDef.pos);
+      this.transitionEndTarget.set(...targetDef.target);
+      this.transitionElapsed = 0;
+      this.transitionActive = true;
+    }
+    const orderedIdx = ORDERED_CAMERA_VIEWPOINTS.findIndex((v) => v.id === preset);
+    this.onViewpointChange?.(preset, orderedIdx >= 0 ? orderedIdx : 0);
   }
 
   public resetCamera() {
-    this.activePreset = 'corridor';
-    this.transitionActive = true;
-    this.flyVelocity.set(0, 0, 0);
+    this.setCameraPreset('main_junction');
   }
 
   public setLightingMood(mood: NetworkLightingMood) {
@@ -2978,7 +3172,6 @@ export class TrafficNetworkSceneController {
       (this.scene.fog as THREE.FogExp2).color.set(0x0c162d);
       (this.scene.fog as THREE.FogExp2).density = 0.0036;
       this.skyMat.map = this.skyNightTex;
-      this.skyMat.needsUpdate = true;
       this.groundMat.color.set(0x283636);
       this.sidewalkMat.color.set(0x475569);
       this.skylineMat.color.set(0x162238);
@@ -2993,6 +3186,7 @@ export class TrafficNetworkSceneController {
       this.bulbMat.emissiveIntensity = 4.0;
       if (this.busShelterGlowMat) this.busShelterGlowMat.emissiveIntensity = 2.2;
       if (this.lightPoolMat) this.lightPoolMat.opacity = 0.64;
+      if (this.lampHaloSpriteMat) this.lampHaloSpriteMat.opacity = 0.68;
       for (const m of this.facadeMats) m.emissiveIntensity = 1.65;
       for (const m of this.billboardMats) m.emissiveIntensity = 0.72;
       this.renderer.toneMappingExposure = 1.02;
@@ -3004,7 +3198,6 @@ export class TrafficNetworkSceneController {
       (this.scene.fog as THREE.FogExp2).color.set(0x332e54);
       (this.scene.fog as THREE.FogExp2).density = 0.0034;
       this.skyMat.map = this.skyDuskTex;
-      this.skyMat.needsUpdate = true;
       this.groundMat.color.set(0x525d57);
       this.sidewalkMat.color.set(0x7c869a);
       this.skylineMat.color.set(0x313958);
@@ -3019,6 +3212,7 @@ export class TrafficNetworkSceneController {
       this.bulbMat.emissiveIntensity = 3.2;
       if (this.busShelterGlowMat) this.busShelterGlowMat.emissiveIntensity = 1.6;
       if (this.lightPoolMat) this.lightPoolMat.opacity = 0.48;
+      if (this.lampHaloSpriteMat) this.lampHaloSpriteMat.opacity = 0.44;
       for (const m of this.facadeMats) m.emissiveIntensity = 1.18;
       for (const m of this.billboardMats) m.emissiveIntensity = 0.55;
       this.renderer.toneMappingExposure = 1.06;
@@ -3031,7 +3225,6 @@ export class TrafficNetworkSceneController {
       (this.scene.fog as THREE.FogExp2).color.set(0xe9d2bd);
       (this.scene.fog as THREE.FogExp2).density = 0.0020;
       this.skyMat.map = this.skyGoldenTex;
-      this.skyMat.needsUpdate = true;
       this.groundMat.color.set(0xfff4e6);
       this.sidewalkMat.color.set(0xefe6da);
       this.skylineMat.color.set(0x9caab8);
@@ -3046,6 +3239,7 @@ export class TrafficNetworkSceneController {
       this.bulbMat.emissiveIntensity = 0.45;
       if (this.busShelterGlowMat) this.busShelterGlowMat.emissiveIntensity = 0.3;
       if (this.lightPoolMat) this.lightPoolMat.opacity = 0;
+      if (this.lampHaloSpriteMat) this.lampHaloSpriteMat.opacity = 0;
       for (const m of this.facadeMats) m.emissiveIntensity = 0.14;
       for (const m of this.billboardMats) m.emissiveIntensity = 0.2;
       this.renderer.toneMappingExposure = 1.12;
@@ -3057,7 +3251,6 @@ export class TrafficNetworkSceneController {
       (this.scene.fog as THREE.FogExp2).color.set(0xd2e4f4);
       (this.scene.fog as THREE.FogExp2).density = 0.0021;
       this.skyMat.map = this.skyDayTex;
-      this.skyMat.needsUpdate = true;
       this.groundMat.color.set(0xffffff);
       this.sidewalkMat.color.set(0xe6ebf0);
       this.skylineMat.color.set(0x8fa3b8);
@@ -3072,6 +3265,7 @@ export class TrafficNetworkSceneController {
       this.bulbMat.emissiveIntensity = 0.35;
       if (this.busShelterGlowMat) this.busShelterGlowMat.emissiveIntensity = 0.2;
       if (this.lightPoolMat) this.lightPoolMat.opacity = 0;
+      if (this.lampHaloSpriteMat) this.lampHaloSpriteMat.opacity = 0;
       for (const m of this.facadeMats) m.emissiveIntensity = 0.08;
       for (const m of this.billboardMats) m.emissiveIntensity = 0.14;
       this.renderer.toneMappingExposure = 1.08;
@@ -3228,6 +3422,13 @@ export class TrafficNetworkSceneController {
     this.skyDayTex?.dispose();
     this.skyDuskTex?.dispose();
     this.skyNightTex?.dispose();
+    this.lightPoolTex?.dispose();
+    this.lightPoolTex = null;
+    this.lightPoolMat?.dispose();
+    this.lampHaloSpriteMat?.dispose();
+    this.lampHaloSpriteMat = null;
+    this.aviationBeaconMat?.dispose();
+    this.aviationBeaconMat = null;
     this.signalGlowTex?.dispose();
     this.signalGlowTex = null;
     for (const m of this.signalHaloMats) m.dispose();

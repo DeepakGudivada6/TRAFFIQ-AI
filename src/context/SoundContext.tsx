@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { soundEngine, type SoundEffectId } from '../utils/soundEngine';
 import { musicEngine } from '../utils/musicEngine';
+import type { MusicThemeId } from '../types/traffic';
 
 interface SoundContextValue {
   enabled: boolean;
@@ -23,10 +24,12 @@ interface SoundContextValue {
   setMusicEnabled: (next: boolean) => void;
   musicVolume: number;
   setMusicVolume: (next: number) => void;
+  musicTheme: MusicThemeId;
+  setMusicTheme: (next: MusicThemeId) => void;
   musicSuppressed: boolean;
   setMusicSuppressed: (next: boolean) => void;
   playEntranceTheme: (force?: boolean) => void;
-  play: (id: SoundEffectId, opts?: { force?: boolean }) => void;
+  play: (id: SoundEffectId, opts?: { force?: boolean; pan?: number; gainScale?: number }) => void;
 }
 
 const SoundContext = createContext<SoundContextValue>({
@@ -41,6 +44,8 @@ const SoundContext = createContext<SoundContextValue>({
   setMusicEnabled: () => undefined,
   musicVolume: 0.45,
   setMusicVolume: () => undefined,
+  musicTheme: 'horizon',
+  setMusicTheme: () => undefined,
   musicSuppressed: false,
   setMusicSuppressed: () => undefined,
   playEntranceTheme: () => undefined,
@@ -58,6 +63,8 @@ interface SoundProviderProps {
   onChangeMusicEnabled?: (next: boolean) => void;
   musicVolume?: number;
   onChangeMusicVolume?: (next: number) => void;
+  musicTheme?: MusicThemeId;
+  onChangeMusicTheme?: (next: MusicThemeId) => void;
   children: ReactNode;
 }
 
@@ -122,6 +129,8 @@ export function SoundProvider({
   onChangeMusicEnabled,
   musicVolume = 0.45,
   onChangeMusicVolume,
+  musicTheme = 'horizon',
+  onChangeMusicTheme,
   children,
 }: SoundProviderProps) {
   const enabledRef = useRef(enabled);
@@ -147,6 +156,10 @@ export function SoundProvider({
   useEffect(() => {
     musicEngine.setMusicVolume(musicVolume);
   }, [musicVolume]);
+
+  useEffect(() => {
+    musicEngine.setTheme(musicTheme);
+  }, [musicTheme]);
 
   // Global unlock + delegated subtle UI sounds (NO hover sounds, non-blocking).
   useEffect(() => {
@@ -319,6 +332,14 @@ export function SoundProvider({
     [onChangeMusicEnabled, onChangeMusicVolume],
   );
 
+  const setMusicTheme = useCallback(
+    (next: MusicThemeId) => {
+      musicEngine.setTheme(next);
+      onChangeMusicTheme?.(next);
+    },
+    [onChangeMusicTheme],
+  );
+
   const setMusicSuppressed = useCallback((next: boolean) => {
     setMusicSuppressedState(next);
     musicEngine.setSuppressed(next);
@@ -328,9 +349,12 @@ export function SoundProvider({
     musicEngine.playEntranceTheme(force);
   }, []);
 
-  const play = useCallback((id: SoundEffectId, opts?: { force?: boolean }) => {
-    soundEngine.play(id, opts);
-  }, []);
+  const play = useCallback(
+    (id: SoundEffectId, opts?: { force?: boolean; pan?: number; gainScale?: number }) => {
+      soundEngine.play(id, opts);
+    },
+    [],
+  );
 
   const value = useMemo<SoundContextValue>(
     () => ({
@@ -345,6 +369,8 @@ export function SoundProvider({
       setMusicEnabled,
       musicVolume,
       setMusicVolume,
+      musicTheme,
+      setMusicTheme,
       musicSuppressed,
       setMusicSuppressed,
       playEntranceTheme,
@@ -362,6 +388,8 @@ export function SoundProvider({
       setMusicEnabled,
       musicVolume,
       setMusicVolume,
+      musicTheme,
+      setMusicTheme,
       musicSuppressed,
       setMusicSuppressed,
       playEntranceTheme,

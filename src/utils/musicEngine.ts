@@ -12,6 +12,8 @@
  *   volume sliders.
  */
 
+import type { MusicThemeId } from '../types/traffic';
+
 interface AudioWindow extends Window {
   AudioContext?: typeof AudioContext;
   webkitAudioContext?: typeof AudioContext;
@@ -23,46 +25,168 @@ interface ChordDef {
   arp: number[];
 }
 
-// Warm, optimistic, futuristic smart-city progression (Dmaj9 -> Bm11 -> Gmaj9 -> Asus4/A)
-const PROGRESSION: ChordDef[] = [
-  {
-    root: 73.42, // D2
-    pad: [146.83, 220.0, 277.18, 329.63, 369.99], // D3 A3 C#4 E4 F#4
-    arp: [440.0, 554.37, 659.25, 739.99, 659.25, 554.37],
-  },
-  {
-    root: 61.74, // B1
-    pad: [123.47, 185.0, 220.0, 293.66, 329.63], // B2 F#3 A3 D4 E4
-    arp: [369.99, 440.0, 587.33, 659.25, 587.33, 493.88],
-  },
-  {
-    root: 49.0, // G1
-    pad: [98.0, 146.83, 185.0, 220.0, 293.66], // G2 D3 F#3 A3 D4
-    arp: [369.99, 440.0, 587.33, 493.88, 440.0, 369.99],
-  },
-  {
-    root: 55.0, // A1
-    pad: [110.0, 164.81, 220.0, 246.94, 329.63], // A2 E3 A3 B3 E4
-    arp: [329.63, 440.0, 493.88, 659.25, 554.37, 440.0],
-  },
-];
+export interface MusicThemeDef {
+  id: MusicThemeId;
+  label: string;
+  description: string;
+  chordDurationMs: number;
+  arpIntervalsMs: [number, number];
+  filterBaseHz: number;
+  filterSweepHz: number;
+  lfoHz: number;
+  entranceSwell: number[];
+  entranceChime: number[];
+  progression: ChordDef[];
+}
 
-const CHORD_DURATION_MS = 5600;
-const BASE_MUSIC_LEVEL = 0.48;
+export const MUSIC_THEMES: Record<MusicThemeId, MusicThemeDef> = {
+  horizon: {
+    id: 'horizon',
+    label: 'Horizon',
+    description: 'Warm, optimistic smart-city Dmaj9 soundscape',
+    chordDurationMs: 5600,
+    arpIntervalsMs: [940, 680],
+    filterBaseHz: 780,
+    filterSweepHz: 260,
+    lfoHz: 0.075,
+    entranceSwell: [146.83, 220.0, 277.18, 369.99, 554.37],
+    entranceChime: [587.33, 739.99, 880.0, 1318.51],
+    progression: [
+      {
+        root: 73.42, // D2
+        pad: [146.83, 220.0, 277.18, 329.63, 369.99],
+        arp: [440.0, 554.37, 659.25, 739.99, 659.25, 554.37],
+      },
+      {
+        root: 61.74, // B1
+        pad: [123.47, 185.0, 220.0, 293.66, 329.63],
+        arp: [369.99, 440.0, 587.33, 659.25, 587.33, 493.88],
+      },
+      {
+        root: 49.0, // G1
+        pad: [98.0, 146.83, 185.0, 220.0, 293.66],
+        arp: [369.99, 440.0, 587.33, 493.88, 440.0, 369.99],
+      },
+      {
+        root: 55.0, // A1
+        pad: [110.0, 164.81, 220.0, 246.94, 329.63],
+        arp: [329.63, 440.0, 493.88, 659.25, 554.37, 440.0],
+      },
+    ],
+  },
+  night_pulse: {
+    id: 'night_pulse',
+    label: 'Night Pulse',
+    description: 'Deep nocturnal Am9 arterial command groove',
+    chordDurationMs: 5200,
+    arpIntervalsMs: [820, 620],
+    filterBaseHz: 620,
+    filterSweepHz: 220,
+    lfoHz: 0.095,
+    entranceSwell: [110.0, 164.81, 220.0, 261.63, 392.0],
+    entranceChime: [440.0, 523.25, 659.25, 987.77],
+    progression: [
+      {
+        root: 55.0, // A1
+        pad: [110.0, 164.81, 196.0, 261.63, 329.63], // Am9
+        arp: [329.63, 392.0, 493.88, 523.25, 493.88, 392.0],
+      },
+      {
+        root: 43.65, // F1
+        pad: [87.31, 130.81, 174.61, 220.0, 329.63], // Fmaj7
+        arp: [329.63, 440.0, 523.25, 659.25, 523.25, 440.0],
+      },
+      {
+        root: 73.42, // D2
+        pad: [146.83, 174.61, 220.0, 261.63, 329.63], // Dm9
+        arp: [349.23, 440.0, 523.25, 659.25, 523.25, 440.0],
+      },
+      {
+        root: 82.41, // E2
+        pad: [123.47, 164.81, 196.0, 246.94, 293.66], // Em7
+        arp: [392.0, 493.88, 587.33, 659.25, 587.33, 493.88],
+      },
+    ],
+  },
+  calm_focus: {
+    id: 'calm_focus',
+    label: 'Calm Focus',
+    description: 'Airy minimalist Cmaj7 control-room stillness',
+    chordDurationMs: 6400,
+    arpIntervalsMs: [1120, 860],
+    filterBaseHz: 700,
+    filterSweepHz: 180,
+    lfoHz: 0.055,
+    entranceSwell: [130.81, 196.0, 246.94, 329.63, 493.88],
+    entranceChime: [523.25, 659.25, 783.99, 1046.5],
+    progression: [
+      {
+        root: 65.41, // C2
+        pad: [130.81, 196.0, 246.94, 293.66, 329.63], // Cmaj9
+        arp: [392.0, 493.88, 523.25, 659.25, 587.33, 493.88],
+      },
+      {
+        root: 55.0, // A1
+        pad: [110.0, 164.81, 196.0, 261.63, 329.63], // Am7
+        arp: [392.0, 440.0, 523.25, 659.25, 523.25, 392.0],
+      },
+      {
+        root: 43.65, // F1
+        pad: [87.31, 130.81, 174.61, 220.0, 261.63], // Fmaj7
+        arp: [349.23, 440.0, 523.25, 659.25, 523.25, 440.0],
+      },
+      {
+        root: 49.0, // G1
+        pad: [98.0, 146.83, 196.0, 220.0, 293.66], // G6
+        arp: [392.0, 440.0, 587.33, 659.25, 587.33, 493.88],
+      },
+    ],
+  },
+};
+
+export const MUSIC_THEME_ORDER: MusicThemeId[] = ['horizon', 'night_pulse', 'calm_focus'];
+
+const BASE_MUSIC_LEVEL = 0.5;
+
+function createAmbientReverbImpulse(ctx: AudioContext, durationSec = 2.6): AudioBuffer {
+  const rate = ctx.sampleRate;
+  const length = Math.max(512, Math.floor(rate * durationSec));
+  const buffer = ctx.createBuffer(2, length, rate);
+  let seed = 7919;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return ((seed - 1) / 2147483646) * 2 - 1;
+  };
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / length;
+      const env = Math.pow(1 - t, 2.35) * Math.min(1, i / (rate * 0.045));
+      const raw = rand();
+      lp = lp * 0.72 + raw * 0.28;
+      data[i] = lp * env * 0.52;
+    }
+  }
+  return buffer;
+}
 
 class MusicEngine {
   private ctx: AudioContext | null = null;
   private busGain: GainNode | null = null;
   private padBus: GainNode | null = null;
   private delaySend: GainNode | null = null;
+  private reverbSend: GainNode | null = null;
   private padFilter: BiquadFilterNode | null = null;
   private lfoOsc: OscillatorNode | null = null;
+  private lfoGain: GainNode | null = null;
 
   private unlocked = false;
   private enabled = true; // global soundEnabled && musicEnabled
   private suppressed = false; // true while inside 3D Simulation
   private masterVolume = 0.85;
   private musicVolume = 0.45;
+  private themeId: MusicThemeId = 'horizon';
 
   private playing = false;
   private chordIndex = 0;
@@ -93,16 +217,17 @@ class MusicEngine {
       busGain.gain.setValueAtTime(0.0001, ctx.currentTime);
 
       // Warm low-pass filter slowly modulated by an LFO for silky ambient texture
+      const theme = MUSIC_THEMES[this.themeId];
       const padFilter = ctx.createBiquadFilter();
       padFilter.type = 'lowpass';
-      padFilter.frequency.setValueAtTime(780, ctx.currentTime);
+      padFilter.frequency.setValueAtTime(theme.filterBaseHz, ctx.currentTime);
       padFilter.Q.setValueAtTime(0.65, ctx.currentTime);
 
       const lfoOsc = ctx.createOscillator();
       const lfoGain = ctx.createGain();
       lfoOsc.type = 'sine';
-      lfoOsc.frequency.setValueAtTime(0.075, ctx.currentTime);
-      lfoGain.gain.setValueAtTime(240, ctx.currentTime);
+      lfoOsc.frequency.setValueAtTime(theme.lfoHz, ctx.currentTime);
+      lfoGain.gain.setValueAtTime(theme.filterSweepHz, ctx.currentTime);
       lfoOsc.connect(lfoGain);
       lfoGain.connect(padFilter.frequency);
       lfoOsc.start(ctx.currentTime);
@@ -111,6 +236,23 @@ class MusicEngine {
       padBus.gain.setValueAtTime(0.58, ctx.currentTime);
       padBus.connect(padFilter);
       padFilter.connect(busGain);
+
+      // Soft stereo reverb bus for wide cinematic ambient decay
+      const reverbSend = ctx.createGain();
+      reverbSend.gain.setValueAtTime(0.36, ctx.currentTime);
+      try {
+        const convolver = ctx.createConvolver();
+        convolver.buffer = createAmbientReverbImpulse(ctx, 2.5);
+        const revLp = ctx.createBiquadFilter();
+        revLp.type = 'lowpass';
+        revLp.frequency.setValueAtTime(2800, ctx.currentTime);
+        reverbSend.connect(convolver);
+        convolver.connect(revLp);
+        revLp.connect(busGain);
+        padFilter.connect(reverbSend);
+      } catch {
+        // Fallback cleanly if ConvolverNode unsupported
+      }
 
       // Soft stereo-feel ambient feedback delay for crystalline arpeggios & entrance motif
       const delayL = ctx.createDelay(1.2);
@@ -142,6 +284,7 @@ class MusicEngine {
       delayR.connect(wetFilter);
       wetFilter.connect(wetGain);
       wetGain.connect(busGain);
+      wetGain.connect(reverbSend);
 
       busGain.connect(compressor);
       compressor.connect(ctx.destination);
@@ -151,7 +294,9 @@ class MusicEngine {
       this.padBus = padBus;
       this.padFilter = padFilter;
       this.delaySend = delaySend;
+      this.reverbSend = reverbSend;
       this.lfoOsc = lfoOsc;
+      this.lfoGain = lfoGain;
       return ctx;
     } catch {
       return null;
@@ -199,13 +344,13 @@ class MusicEngine {
     }
   }
 
-  private triggerChord(chord: ChordDef) {
+  private triggerChord(chord: ChordDef, durationMs: number) {
     const ctx = this.ctx;
     const padBus = this.padBus;
     if (!ctx || !padBus || !this.playing) return;
 
     const now = ctx.currentTime;
-    const durSec = CHORD_DURATION_MS / 1000 + 1.8;
+    const durSec = durationMs / 1000 + 1.9;
 
     // Warm sub bass root note
     const subOsc = ctx.createOscillator();
@@ -226,7 +371,7 @@ class MusicEngine {
       subEnv.disconnect();
     });
 
-    // Soft detuned futuristic pad stack
+    // Soft detuned futuristic pad stack + gentle octave shimmer
     const perNote = 0.085 / Math.sqrt(chord.pad.length);
     for (let i = 0; i < chord.pad.length; i++) {
       const freq = chord.pad[i];
@@ -269,16 +414,43 @@ class MusicEngine {
       });
     }
 
-    // Keep list bounded
-    if (this.activePadStops.length > 24) {
-      this.activePadStops = this.activePadStops.slice(-16);
+    // Airy breathing shimmer harmonic on the top chord tone
+    const shimmerFreq = chord.pad[chord.pad.length - 1] * 2;
+    const shimOsc = ctx.createOscillator();
+    const shimEnv = ctx.createGain();
+    shimOsc.type = 'sine';
+    shimOsc.frequency.setValueAtTime(shimmerFreq, now);
+    shimEnv.gain.setValueAtTime(0.0001, now);
+    shimEnv.gain.linearRampToValueAtTime(0.016, now + 2.0);
+    shimEnv.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
+    shimOsc.connect(shimEnv);
+    shimEnv.connect(this.reverbSend ?? padBus);
+    shimOsc.start(now);
+    shimOsc.stop(now + durSec + 0.1);
+    this.activePadStops.push(() => {
+      shimOsc.stop();
+      shimOsc.disconnect();
+      shimEnv.disconnect();
+    });
+
+    // Properly stop & disconnect evicted pad handles instead of silently dropping references
+    if (this.activePadStops.length > 28) {
+      const evicted = this.activePadStops.splice(0, this.activePadStops.length - 18);
+      for (const fn of evicted) {
+        try {
+          fn();
+        } catch {
+          // already finished
+        }
+      }
     }
   }
 
-  private triggerPluck(freq: number, gainLevel = 0.055) {
+  private triggerPluck(freq: number, gainLevel = 0.055, pan = 0) {
     const ctx = this.ctx;
     const bus = this.busGain;
     const delaySend = this.delaySend;
+    const reverbSend = this.reverbSend;
     if (!ctx || !bus || !this.playing) return;
 
     const now = ctx.currentTime;
@@ -307,8 +479,18 @@ class MusicEngine {
     overtone.connect(overGain);
     overGain.connect(filter);
     filter.connect(env);
-    env.connect(bus);
-    if (delaySend) env.connect(delaySend);
+
+    let outNode: AudioNode = env;
+    if (Math.abs(pan) > 0.02 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.7, Math.min(0.7, pan)), now);
+      env.connect(panner);
+      outNode = panner;
+    }
+
+    outNode.connect(bus);
+    if (delaySend) outNode.connect(delaySend);
+    if (reverbSend) outNode.connect(reverbSend);
 
     osc.start(now);
     overtone.start(now);
@@ -318,22 +500,26 @@ class MusicEngine {
 
   private scheduleNextChord = () => {
     if (!this.playing || !this.enabled || this.suppressed) return;
-    const chord = PROGRESSION[this.chordIndex % PROGRESSION.length];
-    this.chordIndex = (this.chordIndex + 1) % PROGRESSION.length;
-    this.triggerChord(chord);
-    this.chordTimer = window.setTimeout(this.scheduleNextChord, CHORD_DURATION_MS);
+    const theme = MUSIC_THEMES[this.themeId];
+    const chord = theme.progression[this.chordIndex % theme.progression.length];
+    this.chordIndex = (this.chordIndex + 1) % theme.progression.length;
+    this.triggerChord(chord, theme.chordDurationMs);
+    this.chordTimer = window.setTimeout(this.scheduleNextChord, theme.chordDurationMs);
   };
 
   private scheduleNextArp = () => {
     if (!this.playing || !this.enabled || this.suppressed) return;
-    const chord = PROGRESSION[(this.chordIndex + PROGRESSION.length - 1) % PROGRESSION.length];
+    const theme = MUSIC_THEMES[this.themeId];
+    const chord =
+      theme.progression[(this.chordIndex + theme.progression.length - 1) % theme.progression.length];
     // Sparse, breathing intervals so the soundtrack feels serene & premium
     if (this.arpStep % 8 !== 3 && this.arpStep % 8 !== 7) {
       const note = chord.arp[this.arpStep % chord.arp.length];
-      this.triggerPluck(note, this.arpStep % 4 === 0 ? 0.062 : 0.038);
+      const pan = Math.sin(this.arpStep * 0.95) * 0.48;
+      this.triggerPluck(note, this.arpStep % 4 === 0 ? 0.062 : 0.038, pan);
     }
     this.arpStep++;
-    const nextMs = this.arpStep % 2 === 0 ? 940 : 680;
+    const nextMs = this.arpStep % 2 === 0 ? theme.arpIntervalsMs[0] : theme.arpIntervalsMs[1];
     this.arpTimer = window.setTimeout(this.scheduleNextArp, nextMs);
   };
 
@@ -385,6 +571,34 @@ class MusicEngine {
 
   public getMusicVolume(): number {
     return this.musicVolume;
+  }
+
+  public getTheme(): MusicThemeId {
+    return this.themeId;
+  }
+
+  public setTheme(next: MusicThemeId) {
+    if (!MUSIC_THEMES[next] || this.themeId === next) return;
+    this.themeId = next;
+    const theme = MUSIC_THEMES[next];
+    if (this.ctx && this.padFilter && this.lfoOsc && this.lfoGain) {
+      const now = this.ctx.currentTime;
+      try {
+        this.padFilter.frequency.setTargetAtTime(theme.filterBaseHz, now, 0.35);
+        this.lfoOsc.frequency.setTargetAtTime(theme.lfoHz, now, 0.35);
+        this.lfoGain.gain.setTargetAtTime(theme.filterSweepHz, now, 0.35);
+      } catch {
+        // ignore param update errors
+      }
+    }
+    this.chordIndex = 0;
+    this.arpStep = 0;
+    if (this.playing && this.enabled && !this.suppressed) {
+      this.clearTimers();
+      this.releaseActivePads();
+      this.scheduleNextChord();
+      this.arpTimer = window.setTimeout(this.scheduleNextArp, 620);
+    }
   }
 
   private syncPlayback() {
@@ -486,8 +700,9 @@ class MusicEngine {
       }
     }
 
-    // Airy low-to-high Dmaj9 arrival chord swell
-    const swellFreqs = [146.83, 220.0, 277.18, 369.99, 554.37];
+    const theme = MUSIC_THEMES[this.themeId];
+    // Airy low-to-high theme arrival chord swell
+    const swellFreqs = theme.entranceSwell;
     const dest = this.padBus ?? this.busGain;
     for (let i = 0; i < swellFreqs.length; i++) {
       const osc = ctx.createOscillator();
@@ -506,8 +721,8 @@ class MusicEngine {
       osc.stop(now + 3.5);
     }
 
-    // Signature ascending 4-note crystalline smart-city chime (D5 - F#5 - A5 - E6)
-    const chimeNotes = [587.33, 739.99, 880.0, 1318.51];
+    // Signature ascending 4-note crystalline smart-city chime spread gently across stereo
+    const chimeNotes = theme.entranceChime;
     chimeNotes.forEach((freq, idx) => {
       const t0 = now + 0.18 + idx * 0.22;
       const osc = ctx.createOscillator();
@@ -528,8 +743,18 @@ class MusicEngine {
       osc.connect(env);
       over.connect(overGain);
       overGain.connect(env);
-      env.connect(this.busGain!);
-      if (this.delaySend) env.connect(this.delaySend);
+
+      let outNode: AudioNode = env;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(-0.42 + idx * 0.28, t0);
+        env.connect(panner);
+        outNode = panner;
+      }
+
+      outNode.connect(this.busGain!);
+      if (this.delaySend) outNode.connect(this.delaySend);
+      if (this.reverbSend) outNode.connect(this.reverbSend);
 
       osc.start(t0);
       over.start(t0);

@@ -4,6 +4,7 @@ import {
   TrafficNetworkEngine,
   type SimScenarioId,
 } from '../trafficEngine';
+import { allowedTurnsForLane } from '../network';
 
 function stepSeconds(engine: TrafficNetworkEngine, seconds: number, stepDt = 0.05) {
   const steps = Math.round(seconds / stepDt);
@@ -167,3 +168,105 @@ function stepSeconds(engine: TrafficNetworkEngine, seconds: number, stepDt = 0.0
   }
   console.log('PASS: 5. All 6 scenario presets verified cleanly');
 }
+
+// 6. Extended 240s stress test across ALL 6 scenarios in BOTH Fixed & Adaptive modes + lane_blockage deadlock regression
+{
+  const scenarios: SimScenarioId[] = [
+    'normal',
+    'morning_rush',
+    'evening_rush',
+    'heavy_congestion',
+    'lane_blockage',
+    'pedestrian_heavy',
+  ];
+  for (const mode of ['fixed', 'adaptive'] as const) {
+    for (const id of scenarios) {
+      const engine = new TrafficNetworkEngine({ seed: 606, signalMode: mode });
+      engine.applyScenarioPreset(id);
+      stepSeconds(engine, 120);
+      const midPos = new Map(
+        engine.vehicles.map((v) => [v.id, `${v.roadId}:${v.currentLane}:${v.progress.toFixed(1)}`]),
+      );
+      stepSeconds(engine, 120);
+      const m = engine.getMetrics();
+      assert.equal(m.safetyOk, true, `Safety violation in extended 240s run: ${mode}/${id}`);
+      assert.ok(
+        m.completedVehicles >= 15,
+        `Scenario ${mode}/${id} stalled or deadlocked (completed=${m.completedVehicles})`,
+      );
+      // Verify zero unblocked vehicles remained frozen at the same position for 120 continuous seconds
+      // and zero vehicles on a connecting link hold an illegal turn intent
+      for (const v of engine.vehicles) {
+        if (v.roadId === 'LINK_AB' || v.roadId === 'LINK_BA') {
+          assert.ok(
+            allowedTurnsForLane(v.currentLane).includes(v.turnIntent),
+            `Illegal post-merge turn on ${v.roadId} lane ${v.currentLane} (${mode}/${id}, turn=${v.turnIntent})`,
+          );
+        }
+        const currKey = `${v.roadId}:${v.currentLane}:${v.progress.toFixed(1)}`;
+        assert.ok(
+          !(midPos.get(v.id) === currKey && !engine.isLaneBlocked(v.roadId, v.currentLane)),
+          `Deadlocked vehicle ${v.id} frozen 120s on ${v.roadId} lane ${v.currentLane} (${mode}/${id}, turn=${v.turnIntent}, wait=${v.waitingTime.toFixed(1)}s)`,
+        );
+      }
+    }
+  }
+  console.log('PASS: 6. Extended 240s stress & lane_blockage deadlock regression (12 runs: 6 scenarios x 2 modes)');
+}
+
+// 7. Simultaneous stress: lane blockage + pedestrian request + all 3 emergency vehicle categories
+{
+  const engine = new TrafficNetworkEngine({ seed: 707, signalMode: 'adaptive' });
+  engine.applyScenarioPreset('lane_blockage');
+  engine.triggerPedestrianRequest('INT_A', 'E', 5);
+  engine.triggerPedestrianRequest('INT_B', 'N', 4);
+  const amb = engine.dispatchEmergencyVehicle('A_W_IN', { category: 'Ambulance' });
+  const pol = engine.dispatchEmergencyVehicle('A_S_IN', { category: 'Police' });
+  const fire = engine.dispatchEmergencyVehicle('B_E_IN', { category: 'Fire and Rescue' });
+  assert.ok(amb && pol && fire, 'All 3 emergency categories must spawn simultaneously');
+
+  stepSeconds(engine, 120);
+  const m = engine.getMetrics();
+  assert.equal(m.safetyOk, true, 'Combined emergency + pedestrian + blockage stress must keep safetyOk=true');
+  assert.ok(m.completedVehicles >= 8, 'Combined stress must maintain forward vehicle throughput');
+  console.log(
+    `PASS: 7. Combined emergency (3 units) + pedestrian + lane blockage stress (completed=${m.completedVehicles}, safe=${m.safetyOk})`,
+  );
+}
+
+// 8. Rapid scenario switching, mid-run reset, double-lane advisory, and stale ped flag clearing
+{
+  const engine = new TrafficNetworkEngine({ seed: 808, signalMode: 'adaptive' });
+  engine.applyScenarioPreset('pedestrian_heavy');
+  assert.equal(engine.getMetrics().intersections.INT_A.pedRequestActive, true);
+  engine.applyScenarioPreset('normal');
+  assert.equal(
+    engine.getMetrics().intersections.INT_A.pedRequestActive,
+    false,
+    'Switching away from pedestrian_heavy must clear pending ped request',
+  );
+  engine.applyScenarioPreset('lane_blockage');
+  assert.ok(engine.getBlockedLanes().length >= 1);
+  engine.applyScenarioPreset('morning_rush');
+  assert.equal(engine.getBlockedLanes().length, 0);
+  engine.applyScenarioPreset('evening_rush');
+  stepSeconds(engine, 25);
+  engine.applyScenarioPreset('heavy_congestion');
+  stepSeconds(engine, 25);
+  assert.equal(engine.getMetrics().safetyOk, true, 'Rapid scenario switching must stay conflict-free');
+
+  // Double-lane closure advisory
+  engine.blockLane('A_N_IN', 0, 'Test A');
+  engine.blockLane('A_N_IN', 1, 'Test B');
+  assert.ok(
+    engine.getMetrics().eventLog.some((e) => e.message.includes('Both lanes on A_N_IN are now blocked')),
+    'Blocking both lanes must emit an explicit advisory event',
+  );
+
+  // Clean reset
+  engine.reset(909, true);
+  assert.equal(engine.getBlockedLanes().length, 0);
+  assert.equal(engine.getMetrics().safetyOk, true);
+  console.log('PASS: 8. Rapid scenario switching, ped flag clearing, double-lane advisory, and clean reset');
+}
+

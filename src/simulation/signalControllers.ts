@@ -16,6 +16,14 @@ export type IntersectionPhaseState =
 
 export type PedestrianSignal = 'DONT_WALK' | 'WALK' | 'CLEAR';
 
+export interface ApproachVehicleTypeBreakdown {
+  Car: number;
+  Motorcycle: number;
+  Bus: number;
+  Truck: number;
+  Emergency: number;
+}
+
 export interface ApproachMetrics {
   approach: CardinalDir;
   roadId: string;
@@ -29,11 +37,22 @@ export interface ApproachMetrics {
   currentPhase: SignalPhase;
   timeSinceLastGreenSec: number;
   downstreamLinkDensity: number; // Density on connected outgoing link (0 if outer exit)
+  /** Weighted Passenger Car Unit (PCU) equivalent of waiting vehicles on this approach. */
+  pcuEquivalent?: number;
+  /** Live counts by vehicle class on this approach (including upstream backlog). */
+  vehicleTypes?: ApproachVehicleTypeBreakdown;
+  /** Per-approach demand score computed by the adaptive model. */
+  demandScore?: number;
+  /** Estimated vehicles per second that can safely discharge from this approach (2 lanes). */
+  dischargeRateVehPerSec?: number;
+  /** Pending vehicles held upstream just outside the visible road length. */
+  backlogCount?: number;
 }
 
 export interface AxisDemandScore {
   target: 'NS' | 'EW' | 'PED';
   queueCount: number;
+  pcuEquivalent: number;
   avgWaitSec: number;
   maxWaitSec: number;
   arrivalRatePerMin: number;
@@ -43,10 +62,14 @@ export interface AxisDemandScore {
   waitTerm: number;
   arrivalTerm: number;
   densityTerm: number;
+  vehicleTypeTerm: number;
   fairnessBonus: number;
   downstreamPenalty: number;
+  emergencyBonus: number;
   totalScore: number;
   starvationTriggered: boolean;
+  estimatedClearableVeh: number;
+  calculatedGreenSec: number;
 }
 
 export interface ControllerDecision {
@@ -56,12 +79,14 @@ export interface ControllerDecision {
   selectedPhase: IntersectionPhaseState;
   previousPhase: IntersectionPhaseState;
   durationSec: number;
+  estimatedClearableVehicles: number;
   reason: string;
   scores: {
     NS: AxisDemandScore;
     EW: AxisDemandScore;
     PED: AxisDemandScore;
   };
+  approachScores: Record<CardinalDir, number>;
   constraintsApplied: string[];
 }
 
@@ -76,6 +101,17 @@ export interface ControllerState {
   timeSinceGreenEW: number;
   timeSincePedWalk: number;
   extensionsCount: number;
+  /** Number of completed full signal cycles (NS->EW or EW->NS). */
+  completedCycles: number;
+  /** Total green/walk seconds served per axis. */
+  greenTimeSecByAxis: { NS: number; EW: number; PED: number };
+  /** Total green seconds served per cardinal approach. */
+  greenTimeSecByApproach: Record<CardinalDir, number>;
+  /** Tracks which vehicle axis was most recently granted green for cycle accounting. */
+  lastServedAxis: 'NS' | 'EW';
+  /** Number of consecutive opposing phases served while waiting with queue. */
+  nsSkippedCycles: number;
+  ewSkippedCycles: number;
   lastDecision: ControllerDecision | null;
   decisionLog: ControllerDecision[];
 }
@@ -91,16 +127,25 @@ export interface SignalTimingConfig {
   allRedSec: number;
   minPedWalkSec: number;
   pedClearSec: number;
+  /** Configurable pedestrian walking speed (m/s) used to compute safe crossing time. */
+  pedWalkSpeedMps: number;
+  /** Crosswalk length (m) used with pedWalkSpeedMps to compute clearance time. */
+  crosswalkLengthMeters: number;
   starvationThresholdSec: number;
-  switchHysteresis: number; // e.g. 1.22 => opposing score must beat active by 22%
+  switchHysteresis: number; // e.g. 1.25 => opposing score must beat active by 25%
   // Transparent demand weights (explainable linear scoring model)
   wQueue: number;
   wWait: number;
   wArrival: number;
   wDensity: number;
+  wVehicleType: number;
   wPedCount: number;
   wPedWait: number;
   wDownstreamPenalty: number;
+  /** Base saturation discharge rate per lane (veh/sec) for passenger cars. */
+  baseSaturationFlowPerLaneVehPerSec: number;
+  /** Startup lost time per green phase (sec). */
+  startupLostTimeSec: number;
 }
 
 export interface SignalUpdateInput {
@@ -126,24 +171,37 @@ export const HARD_MIN_PED_CLEAR_SEC = 6;
 export const HARD_MIN_AMBER_SEC = 2.5;
 export const HARD_MIN_ALL_RED_SEC = 1.5;
 
+export const VEHICLE_PCU_WEIGHTS: Record<keyof ApproachVehicleTypeBreakdown, number> = {
+  Motorcycle: 0.5,
+  Car: 1.0,
+  Bus: 2.2,
+  Truck: 2.0,
+  Emergency: 3.0,
+};
+
 export const DEFAULT_SIGNAL_TIMING_CONFIG: SignalTimingConfig = {
   fixedNsGreenSec: 14,
   fixedEwGreenSec: 14,
   minGreenSec: 9,
-  maxGreenSec: 28,
+  maxGreenSec: 30,
   amberSec: 3,
   allRedSec: 2,
   minPedWalkSec: HARD_MIN_PED_WALK_SEC,
   pedClearSec: HARD_MIN_PED_CLEAR_SEC,
-  starvationThresholdSec: 60,
-  switchHysteresis: 1.45,
+  pedWalkSpeedMps: 1.35,
+  crosswalkLengthMeters: 20.6,
+  starvationThresholdSec: 50,
+  switchHysteresis: 1.38,
   wQueue: 3.0,
   wWait: 0.35,
   wArrival: 0.25,
   wDensity: 1.8,
+  wVehicleType: 0.9,
   wPedCount: 2.6,
   wPedWait: 0.22,
   wDownstreamPenalty: 4.0,
+  baseSaturationFlowPerLaneVehPerSec: 0.52, // ~1870 veh/hr/lane nominal car discharge
+  startupLostTimeSec: 2.2,
 };
 
 export function sanitizeSignalConfig(
@@ -156,9 +214,24 @@ export function sanitizeSignalConfig(
   merged.allRedSec = Math.max(HARD_MIN_ALL_RED_SEC, merged.allRedSec);
   merged.minPedWalkSec = Math.max(HARD_MIN_PED_WALK_SEC, merged.minPedWalkSec);
   merged.pedClearSec = Math.max(HARD_MIN_PED_CLEAR_SEC, merged.pedClearSec);
+  merged.pedWalkSpeedMps = Math.max(0.8, Math.min(2.2, merged.pedWalkSpeedMps));
+  merged.crosswalkLengthMeters = Math.max(10, merged.crosswalkLengthMeters);
   merged.starvationThresholdSec = Math.max(merged.maxGreenSec, merged.starvationThresholdSec);
   merged.switchHysteresis = Math.max(1.0, merged.switchHysteresis);
+  merged.baseSaturationFlowPerLaneVehPerSec = Math.max(0.25, merged.baseSaturationFlowPerLaneVehPerSec);
+  merged.startupLostTimeSec = Math.max(0.5, merged.startupLostTimeSec);
   return merged;
+}
+
+/** Computes minimum safe pedestrian walk time based on crosswalk width & walking speed. */
+export function computePedWalkDuration(
+  cfg: SignalTimingConfig,
+  waitingPedestrians = 0,
+): number {
+  const walkCrossSec = cfg.crosswalkLengthMeters / Math.max(0.8, cfg.pedWalkSpeedMps);
+  // Allow extra startup buffer if a large group is waiting on the curb
+  const groupBuffer = Math.min(4, Math.max(0, waitingPedestrians - 4) * 0.45);
+  return Math.max(cfg.minPedWalkSec, Math.round(Math.min(24, walkCrossSec * 0.72 + groupBuffer)));
 }
 
 export function getSignalForAxis(state: IntersectionPhaseState, axis: 'NS' | 'EW'): SignalPhase {
@@ -195,14 +268,117 @@ function updateAxisTimers(state: ControllerState, dt: number) {
   const ew = getSignalForAxis(state.phaseState, 'EW');
   const ped = getPedSignal(state.phaseState);
 
-  if (ns === 'GREEN') state.timeSinceGreenNS = 0;
-  else state.timeSinceGreenNS += dt;
+  if (ns === 'GREEN') {
+    state.timeSinceGreenNS = 0;
+    state.greenTimeSecByAxis.NS += dt;
+    state.greenTimeSecByApproach.N += dt;
+    state.greenTimeSecByApproach.S += dt;
+  } else {
+    state.timeSinceGreenNS += dt;
+  }
 
-  if (ew === 'GREEN') state.timeSinceGreenEW = 0;
-  else state.timeSinceGreenEW += dt;
+  if (ew === 'GREEN') {
+    state.timeSinceGreenEW = 0;
+    state.greenTimeSecByAxis.EW += dt;
+    state.greenTimeSecByApproach.E += dt;
+    state.greenTimeSecByApproach.W += dt;
+  } else {
+    state.timeSinceGreenEW += dt;
+  }
 
-  if (ped === 'WALK') state.timeSincePedWalk = 0;
-  else state.timeSincePedWalk += dt;
+  if (ped === 'WALK') {
+    state.timeSincePedWalk = 0;
+    state.greenTimeSecByAxis.PED += dt;
+  } else {
+    state.timeSincePedWalk += dt;
+  }
+}
+
+function recordCycleTransition(state: ControllerState, nextPhase: IntersectionPhaseState) {
+  if (nextPhase === 'NS_GREEN' && state.lastServedAxis === 'EW') {
+    state.completedCycles += 1;
+    state.lastServedAxis = 'NS';
+    state.nsSkippedCycles = 0;
+  } else if (nextPhase === 'EW_GREEN' && state.lastServedAxis === 'NS') {
+    state.lastServedAxis = 'EW';
+    state.ewSkippedCycles = 0;
+  }
+}
+
+/** Calculates per-approach weighted demand score using queue, PCU vehicle types, wait, arrival, and density. */
+export function computeSingleApproachScore(
+  m: ApproachMetrics,
+  cfg: SignalTimingConfig,
+): number {
+  const pcu = m.pcuEquivalent ?? m.queueLength;
+  const queueTerm = Math.max(m.queueLength, m.totalVehicles * 0.8) * cfg.wQueue;
+  const waitTerm = m.avgWaitSec * cfg.wWait;
+  const arrivalTerm = m.arrivalRatePerMin * cfg.wArrival;
+  const densityTerm = m.density * 10 * cfg.wDensity;
+  const vehicleTypeTerm = Math.max(0, pcu - m.queueLength) * cfg.wVehicleType;
+  const penalty =
+    m.downstreamLinkDensity > 0.68
+      ? ((m.downstreamLinkDensity - 0.68) / 0.32) * cfg.wDownstreamPenalty
+      : 0;
+  return round1(Math.max(0, queueTerm + waitTerm + arrivalTerm + densityTerm + vehicleTypeTerm - penalty));
+}
+
+/**
+ * Computes effective discharge capacity (vehicles/sec) for a 2-lane approach
+ * adjusted by actual vehicle class mix (motorcycles pass faster; buses/trucks slower).
+ */
+export function estimateApproachDischargeRate(
+  m: ApproachMetrics,
+  cfg: SignalTimingConfig,
+): number {
+  const baseTwoLane = cfg.baseSaturationFlowPerLaneVehPerSec * 2;
+  const totalVeh = Math.max(1, m.totalVehicles);
+  const pcu = m.pcuEquivalent ?? totalVeh;
+  const avgPcuFactor = Math.max(0.65, Math.min(2.2, pcu / totalVeh));
+  return Number((baseTwoLane / avgPcuFactor).toFixed(2));
+}
+
+/**
+ * Dynamically calculates an appropriate green duration from actual demand,
+ * queue size, arrival rate, vehicle discharge capacity, and configurable min/max bounds.
+ * Does NOT assume the entire queue always clears — accounts for passable vehicles during green.
+ */
+export function computeDynamicGreenDuration(
+  axisScore: AxisDemandScore,
+  dominantApproach: ApproachMetrics,
+  cfg: SignalTimingConfig,
+): { greenSec: number; estimatedClearableVeh: number } {
+  const dischargeRate =
+    dominantApproach.dischargeRateVehPerSec ?? estimateApproachDischargeRate(dominantApproach, cfg);
+  const arrivalRatePerSec = dominantApproach.arrivalRatePerMin / 60;
+  // Account for vehicles arriving while the queue discharges (net clearance rate)
+  const netRate = Math.max(0.22, dischargeRate - Math.min(dischargeRate * 0.45, arrivalRatePerSec));
+
+  const effectiveQueue = Math.max(
+    dominantApproach.queueLength,
+    dominantApproach.totalVehicles * 0.85,
+  );
+  // Estimate green needed to clear the critical (heavier) approach of the axis
+  const physicalClearSec =
+    effectiveQueue > 0 ? cfg.startupLostTimeSec + effectiveQueue / netRate : cfg.minGreenSec;
+  // Blend physical clearance time with demand/wait pressure so opposing low-demand approaches stay short
+  const pressureAdjust = Math.min(8, axisScore.avgWaitSec * 0.12) + (axisScore.starvationTriggered ? 3 : 0);
+  const rawGreen = physicalClearSec * 0.78 + Math.min(6, axisScore.totalScore * 0.05) + pressureAdjust * 0.35;
+
+  const greenSec = Math.max(
+    cfg.minGreenSec,
+    Math.min(cfg.maxGreenSec, Math.round(rawGreen)),
+  );
+
+  // Estimate how many vehicles can actually pass safely during this green phase
+  const effectiveGreen = Math.max(0, greenSec - cfg.startupLostTimeSec);
+  const maxPassable = Math.floor(effectiveGreen * dischargeRate);
+  const estimatedClearableVeh = Math.min(
+    Math.max(axisScore.queueCount, dominantApproach.totalVehicles),
+    maxPassable,
+  );
+
+  return { greenSec, estimatedClearableVeh };
 }
 
 /**
@@ -223,6 +399,9 @@ export function computeDemandScores(
     const b = input.approachMetrics[dirs[1]];
     const queueCount = a.queueLength + b.queueLength;
     const totalVeh = a.totalVehicles + b.totalVehicles;
+    const pcuA = a.pcuEquivalent ?? a.queueLength;
+    const pcuB = b.pcuEquivalent ?? b.queueLength;
+    const pcuEquivalent = pcuA + pcuB;
     const arrivalRatePerMin = a.arrivalRatePerMin + b.arrivalRatePerMin;
     const density = (a.density + b.density) * 0.5;
     const maxWaitSec = Math.max(a.maxWaitSec, b.maxWaitSec);
@@ -233,33 +412,46 @@ export function computeDemandScores(
     const pedWaiting = a.pedestrianWaiting + b.pedestrianWaiting;
     const linkDensity = Math.max(a.downstreamLinkDensity, b.downstreamLinkDensity);
 
-    const queueTerm = queueCount * cfg.wQueue;
+    // Use the heavier of waiting queue count or 80% of total approach vehicles (includes upstream backlog)
+    const effectiveCount = Math.max(queueCount, totalVeh * 0.8);
+    const queueTerm = effectiveCount * cfg.wQueue;
     const waitTerm = avgWaitSec * cfg.wWait;
     const arrivalTerm = arrivalRatePerMin * cfg.wArrival;
     const densityTerm = density * 10 * cfg.wDensity;
+    const vehicleTypeTerm = Math.max(0, pcuEquivalent - queueCount) * cfg.wVehicleType;
 
     // Anti-starvation fairness bonus grows once an axis waits past threshold with waiting vehicles.
-    // Note: uses axis red elapsed time (timeSinceGreen) so recently-discharged approaches don't falsely spike.
     const starvationTriggered =
       totalVeh > 0 && timeSinceGreen >= cfg.starvationThresholdSec;
     const fairnessBonus = starvationTriggered
-      ? 12 + Math.min(20, (timeSinceGreen - cfg.starvationThresholdSec) * 0.8)
-      : totalVeh > 0 && timeSinceGreen > cfg.starvationThresholdSec * 0.78
-        ? (timeSinceGreen - cfg.starvationThresholdSec * 0.78) * 0.25
+      ? 14 + Math.min(24, (timeSinceGreen - cfg.starvationThresholdSec) * 0.9)
+      : totalVeh > 0 && timeSinceGreen > cfg.starvationThresholdSec * 0.72
+        ? (timeSinceGreen - cfg.starvationThresholdSec * 0.72) * 0.3
         : 0;
 
     // Connected-intersection spillback penalty: gently discourage feeding a nearly full link road
     const downstreamPenalty =
       linkDensity > 0.68 ? ((linkDensity - 0.68) / 0.32) * cfg.wDownstreamPenalty : 0;
 
+    const emergencyBonus = input.emergencyAxis === target ? 100 : 0;
+
     const totalScore = Math.max(
       0,
-      queueTerm + waitTerm + arrivalTerm + densityTerm + fairnessBonus - downstreamPenalty,
+      queueTerm +
+        waitTerm +
+        arrivalTerm +
+        densityTerm +
+        vehicleTypeTerm +
+        fairnessBonus +
+        emergencyBonus -
+        downstreamPenalty,
     );
 
-    return {
+    const dominant = a.totalVehicles >= b.totalVehicles ? a : b;
+    const baseScore: AxisDemandScore = {
       target,
       queueCount,
+      pcuEquivalent: round1(pcuEquivalent),
       avgWaitSec: round1(avgWaitSec),
       maxWaitSec: round1(maxWaitSec),
       arrivalRatePerMin: round1(arrivalRatePerMin),
@@ -269,17 +461,26 @@ export function computeDemandScores(
       waitTerm: round1(waitTerm),
       arrivalTerm: round1(arrivalTerm),
       densityTerm: round1(densityTerm),
+      vehicleTypeTerm: round1(vehicleTypeTerm),
       fairnessBonus: round1(fairnessBonus),
       downstreamPenalty: round1(downstreamPenalty),
+      emergencyBonus,
       totalScore: round1(totalScore),
       starvationTriggered,
+      estimatedClearableVeh: 0,
+      calculatedGreenSec: cfg.minGreenSec,
     };
+    const { greenSec, estimatedClearableVeh } = computeDynamicGreenDuration(baseScore, dominant, cfg);
+    baseScore.calculatedGreenSec = greenSec;
+    baseScore.estimatedClearableVeh = estimatedClearableVeh;
+    return baseScore;
   };
 
   const pedWaitTerm = input.waitingPedestrians > 0 ? input.maxPedWaitSec * cfg.wPedWait : 0;
   const pedCountTerm = input.waitingPedestrians * cfg.wPedCount;
   const pedStarving = input.waitingPedestrians > 0 && input.maxPedWaitSec >= 32;
   const pedFairness = pedStarving ? 14 : 0;
+  const pedDur = computePedWalkDuration(cfg, input.waitingPedestrians);
 
   return {
     NS: buildAxis('NS', ['N', 'S'], state.timeSinceGreenNS),
@@ -287,6 +488,7 @@ export function computeDemandScores(
     PED: {
       target: 'PED',
       queueCount: 0,
+      pcuEquivalent: 0,
       avgWaitSec: round1(input.maxPedWaitSec),
       maxWaitSec: round1(input.maxPedWaitSec),
       arrivalRatePerMin: 0,
@@ -296,12 +498,71 @@ export function computeDemandScores(
       waitTerm: round1(pedWaitTerm),
       arrivalTerm: 0,
       densityTerm: 0,
+      vehicleTypeTerm: 0,
       fairnessBonus: round1(pedFairness),
       downstreamPenalty: 0,
+      emergencyBonus: 0,
       totalScore: round1(pedCountTerm + pedWaitTerm + pedFairness),
       starvationTriggered: pedStarving,
+      estimatedClearableVeh: input.waitingPedestrians,
+      calculatedGreenSec: pedDur,
     },
   };
+}
+
+/** Computes per-approach demand map { N, S, E, W } for UI telemetry and logging. */
+export function computeApproachScoreMap(
+  input: SignalUpdateInput,
+  cfg: SignalTimingConfig,
+): Record<CardinalDir, number> {
+  return {
+    N: computeSingleApproachScore(input.approachMetrics.N, cfg),
+    S: computeSingleApproachScore(input.approachMetrics.S, cfg),
+    E: computeSingleApproachScore(input.approachMetrics.E, cfg),
+    W: computeSingleApproachScore(input.approachMetrics.W, cfg),
+  };
+}
+
+/** Predicts the next eligible phase that the controller will select after current clearance. */
+export function predictNextPhase(
+  state: ControllerState,
+  input: SignalUpdateInput,
+  cfg: SignalTimingConfig,
+  mode: SignalControlMode,
+): IntersectionPhaseState {
+  if (mode === 'fixed') {
+    switch (state.phaseState) {
+      case 'NS_GREEN':
+      case 'NS_AMBER':
+      case 'ALL_RED_TO_EW':
+        return 'EW_GREEN';
+      case 'EW_GREEN':
+      case 'EW_AMBER':
+      case 'ALL_RED_TO_PED':
+        return input.waitingPedestrians > 0 ? 'PED_WALK' : 'NS_GREEN';
+      case 'PED_WALK':
+      case 'PED_CLEAR':
+      case 'ALL_RED_TO_NS':
+        return 'NS_GREEN';
+    }
+  }
+  if (input.emergencyAxis) {
+    return input.emergencyAxis === 'NS' ? 'NS_GREEN' : 'EW_GREEN';
+  }
+  const scores = computeDemandScores(state, input, cfg);
+  if (
+    input.waitingPedestrians > 0 &&
+    (Boolean(input.pedRequestActive) ||
+      input.maxPedWaitSec >= 42 ||
+      (state.timeSincePedWalk >= 32 && state.phaseState !== 'PED_WALK' && state.phaseState !== 'PED_CLEAR'))
+  ) {
+    return 'PED_WALK';
+  }
+  if (scores.NS.starvationTriggered && !scores.EW.starvationTriggered) return 'NS_GREEN';
+  if (scores.EW.starvationTriggered && !scores.NS.starvationTriggered) return 'EW_GREEN';
+  if (scores.NS.totalScore > scores.EW.totalScore) return 'NS_GREEN';
+  if (scores.EW.totalScore > scores.NS.totalScore) return 'EW_GREEN';
+  return state.timeSinceGreenNS >= state.timeSinceGreenEW ? 'NS_GREEN' : 'EW_GREEN';
 }
 
 function dominantApproachLabel(
@@ -352,6 +613,12 @@ export class FixedTimeSignalController implements SignalControllerStrategy {
       timeSinceGreenEW: id === 'INT_B' ? 0 : 12,
       timeSincePedWalk: 0,
       extensionsCount: 0,
+      completedCycles: 0,
+      greenTimeSecByAxis: { NS: 0, EW: 0, PED: 0 },
+      greenTimeSecByApproach: { N: 0, S: 0, E: 0, W: 0 },
+      lastServedAxis: id === 'INT_A' ? 'NS' : 'EW',
+      nsSkippedCycles: 0,
+      ewSkippedCycles: 0,
       lastDecision: null,
       decisionLog: [],
     };
@@ -368,12 +635,22 @@ export class FixedTimeSignalController implements SignalControllerStrategy {
 
     const prev = state.phaseState;
     const scores = computeDemandScores(state, input, this.config);
+    const approachScores = computeApproachScoreMap(input, this.config);
     const cfg = this.config;
 
     const record = (next: IntersectionPhaseState, duration: number, reason: string, extraConstraints: string[] = []) => {
+      recordCycleTransition(state, next);
       state.phaseState = next;
       state.phaseElapsed = 0;
       state.phaseTargetDuration = duration;
+      const estClear =
+        next === 'NS_GREEN'
+          ? scores.NS.estimatedClearableVeh
+          : next === 'EW_GREEN'
+            ? scores.EW.estimatedClearableVeh
+            : next === 'PED_WALK'
+              ? input.waitingPedestrians
+              : 0;
       pushDecision(state, {
         intersectionId: state.id,
         controllerType: 'fixed',
@@ -381,8 +658,10 @@ export class FixedTimeSignalController implements SignalControllerStrategy {
         selectedPhase: next,
         previousPhase: prev,
         durationSec: duration,
+        estimatedClearableVehicles: estClear,
         reason,
         scores,
+        approachScores,
         constraintsApplied: [`FIXED_CYCLE`, `AMBER=${cfg.amberSec}s`, `ALL_RED=${cfg.allRedSec}s`, `PED_MIN=${cfg.minPedWalkSec}s`, ...extraConstraints],
       });
     };
@@ -466,6 +745,12 @@ export class AdaptiveSignalController implements SignalControllerStrategy {
       timeSinceGreenEW: id === 'INT_B' ? 0 : 14,
       timeSincePedWalk: 0,
       extensionsCount: 0,
+      completedCycles: 0,
+      greenTimeSecByAxis: { NS: 0, EW: 0, PED: 0 },
+      greenTimeSecByApproach: { N: 0, S: 0, E: 0, W: 0 },
+      lastServedAxis: id === 'INT_A' ? 'NS' : 'EW',
+      nsSkippedCycles: 0,
+      ewSkippedCycles: 0,
       lastDecision: null,
       decisionLog: [],
     };
@@ -480,6 +765,7 @@ export class AdaptiveSignalController implements SignalControllerStrategy {
     const cfg = this.config;
     const prev = state.phaseState;
     const scores = computeDemandScores(state, input, cfg);
+    const approachScores = computeApproachScoreMap(input, cfg);
 
     const record = (
       next: IntersectionPhaseState,
@@ -487,11 +773,20 @@ export class AdaptiveSignalController implements SignalControllerStrategy {
       reason: string,
       extraConstraints: string[] = [],
     ) => {
+      recordCycleTransition(state, next);
       state.phaseState = next;
       state.phaseElapsed = 0;
       state.phaseTargetDuration = duration;
       state.evalCooldown = 1.0;
       state.extensionsCount = 0;
+      const estClear =
+        next === 'NS_GREEN'
+          ? scores.NS.estimatedClearableVeh
+          : next === 'EW_GREEN'
+            ? scores.EW.estimatedClearableVeh
+            : next === 'PED_WALK'
+              ? input.waitingPedestrians
+              : 0;
       pushDecision(state, {
         intersectionId: state.id,
         controllerType: 'adaptive',
@@ -499,8 +794,10 @@ export class AdaptiveSignalController implements SignalControllerStrategy {
         selectedPhase: next,
         previousPhase: prev,
         durationSec: round1(duration),
+        estimatedClearableVehicles: estClear,
         reason,
         scores,
+        approachScores,
         constraintsApplied: [
           `MIN_GREEN=${cfg.minGreenSec}s`,
           `MAX_GREEN=${cfg.maxGreenSec}s`,
@@ -629,8 +926,10 @@ export class AdaptiveSignalController implements SignalControllerStrategy {
           selectedPhase: prev,
           previousPhase: prev,
           durationSec: round1(nextTarget),
-          reason: `Extended ${activeAxis} green to ${round1(nextTarget)}s (max ${cfg.maxGreenSec}s): active queue ${activeScore.queueCount} veh, score ${activeScore.totalScore} vs ${otherAxis} ${otherScore.totalScore}.`,
+          estimatedClearableVehicles: activeScore.estimatedClearableVeh,
+          reason: `Extended ${activeAxis} green to ${round1(nextTarget)}s (max ${cfg.maxGreenSec}s): active queue ${activeScore.queueCount} veh (~${activeScore.estimatedClearableVeh} passable), score ${activeScore.totalScore} vs ${otherAxis} ${otherScore.totalScore}.`,
           scores,
+          approachScores,
           constraintsApplied: [`MIN_GREEN=${cfg.minGreenSec}s`, `MAX_GREEN=${cfg.maxGreenSec}s`, 'EXTEND_ACTIVE'],
         });
       }
@@ -693,14 +992,14 @@ export class AdaptiveSignalController implements SignalControllerStrategy {
         (prev === 'ALL_RED_TO_PED' && state.timeSincePedWalk >= 32));
 
     if (pedShouldGo) {
-      const pedDur = cfg.minPedWalkSec;
+      const pedDur = computePedWalkDuration(cfg, input.waitingPedestrians);
       record(
         'PED_WALK',
         pedDur,
         input.pedRequestActive
-          ? `Manual pedestrian crossing request served for ${pedDur}s (${input.waitingPedestrians} waiting). All vehicle signals locked RED.`
+          ? `Manual pedestrian crossing request served for ${pedDur}s (${input.waitingPedestrians} waiting, walk speed ${cfg.pedWalkSpeedMps} m/s). All vehicle signals locked RED.`
           : `Pedestrian phase selected for ${pedDur}s (${input.waitingPedestrians} waiting, max wait ${round1(input.maxPedWaitSec)}s, score ${scores.PED.totalScore}). All vehicle signals locked RED.`,
-        ['PED_SAFETY_LOCK', ...(input.pedRequestActive ? ['PED_REQUEST'] : [])],
+        ['PED_SAFETY_LOCK', `WALK_SPEED=${cfg.pedWalkSpeedMps}mps`, ...(input.pedRequestActive ? ['PED_REQUEST'] : [])],
       );
       return;
     }
@@ -724,14 +1023,14 @@ export class AdaptiveSignalController implements SignalControllerStrategy {
         scores.EW.downstreamPenalty > 0
           ? `; E/W penalized -${scores.EW.downstreamPenalty} due to congested connecting link`
           : '';
-      rationale = `${dominantApproachLabel(input, 'NS')} selected because its weighted queue demand (${scores.NS.queueCount} veh) and average wait (${scores.NS.avgWaitSec}s) are highest (score ${scores.NS.totalScore} vs E/W ${scores.EW.totalScore}${linkNote}).`;
+      rationale = `${dominantApproachLabel(input, 'NS')} selected: queue ${scores.NS.queueCount} veh (PCU ${scores.NS.pcuEquivalent}), wait ${scores.NS.avgWaitSec}s, score ${scores.NS.totalScore} vs E/W ${scores.EW.totalScore}${linkNote}.`;
     } else if (scores.EW.totalScore > scores.NS.totalScore) {
       chosenAxis = 'EW';
       const linkNote =
         scores.NS.downstreamPenalty > 0
           ? `; N/S penalized -${scores.NS.downstreamPenalty} due to congested connecting link`
           : '';
-      rationale = `${dominantApproachLabel(input, 'EW')} selected because its weighted queue demand (${scores.EW.queueCount} veh) and average wait (${scores.EW.avgWaitSec}s) are highest (score ${scores.EW.totalScore} vs N/S ${scores.NS.totalScore}${linkNote}).`;
+      rationale = `${dominantApproachLabel(input, 'EW')} selected: queue ${scores.EW.queueCount} veh (PCU ${scores.EW.pcuEquivalent}), wait ${scores.EW.avgWaitSec}s, score ${scores.EW.totalScore} vs N/S ${scores.NS.totalScore}${linkNote}.`;
     } else {
       // Exact tie: alternate to whichever axis waited longer
       chosenAxis = state.timeSinceGreenNS >= state.timeSinceGreenEW ? 'NS' : 'EW';
@@ -739,12 +1038,14 @@ export class AdaptiveSignalController implements SignalControllerStrategy {
     }
 
     const chosenScore = scores[chosenAxis];
-    const initialTarget = Math.max(
-      cfg.minGreenSec,
-      Math.min(cfg.maxGreenSec, Math.round(cfg.minGreenSec + chosenScore.totalScore * 0.4)),
-    );
+    const initialTarget = chosenScore.calculatedGreenSec;
     const nextPhase: IntersectionPhaseState = chosenAxis === 'NS' ? 'NS_GREEN' : 'EW_GREEN';
 
-    record(nextPhase, initialTarget, `${rationale} Subject to pedestrian and phase safety constraints.`, extraTags);
+    record(
+      nextPhase,
+      initialTarget,
+      `${rationale} Dynamic green=${initialTarget}s (est. ${chosenScore.estimatedClearableVeh} veh passable).`,
+      [...extraTags, 'DYNAMIC_DISCHARGE'],
+    );
   }
 }

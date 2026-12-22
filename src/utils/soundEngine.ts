@@ -14,11 +14,15 @@ export type SoundEffectId =
   | 'sliderTick'
   | 'pedWalk'
   | 'carHorn'
+  | 'autoHorn'
   | 'busHorn'
   | 'ambulanceSiren'
   | 'policeSiren'
   | 'fireSiren'
-  | 'sirenChirp';
+  | 'sirenChirp'
+  | 'signalChime'
+  | 'emergencyDispatch'
+  | 'laneBlockAlert';
 
 const COOLDOWN_MS: Record<SoundEffectId, number> = {
   click: 85,
@@ -36,11 +40,15 @@ const COOLDOWN_MS: Record<SoundEffectId, number> = {
   sliderTick: 75,
   pedWalk: 4500,
   carHorn: 4800,
+  autoHorn: 4200,
   busHorn: 6500,
   ambulanceSiren: 5800,
   policeSiren: 5200,
   fireSiren: 6800,
   sirenChirp: 5400,
+  signalChime: 900,
+  emergencyDispatch: 1400,
+  laneBlockAlert: 1000,
 };
 
 export function emergencyCategorySound(
@@ -51,8 +59,43 @@ export function emergencyCategorySound(
   return 'ambulanceSiren';
 }
 
-const MAX_CONCURRENT_VOICES = 3;
+const MAX_CONCURRENT_VOICES = 6;
 const BASE_MASTER_VOLUME = 0.62;
+
+/**
+ * Generates a short, warm procedural outdoor urban impulse response for ConvolverNode
+ * so sirens, horns, and chimes gain subtle spatial depth with zero external assets.
+ */
+function createUrbanImpulseBuffer(ctx: BaseAudioContext, durationSec = 0.58): AudioBuffer {
+  const rate = ctx.sampleRate;
+  const length = Math.max(128, Math.floor(rate * durationSec));
+  const buf = ctx.createBuffer(2, length, rate);
+  let seed = 4219;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return ((seed - 1) / 2147483646) * 2 - 1;
+  };
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < length; i++) {
+      const env = Math.pow(1 - i / length, 2.8);
+      // Softly darken tail for natural air absorption
+      const raw = rand();
+      lp = lp * 0.62 + raw * 0.38;
+      data[i] = lp * env * 0.42;
+    }
+    // Add subtle early outdoor facade reflections
+    const earlyMs = ch === 0 ? [0.022, 0.056, 0.118] : [0.031, 0.072, 0.136];
+    earlyMs.forEach((sec, idx) => {
+      const pos = Math.floor(sec * rate);
+      if (pos < length) {
+        data[pos] += (idx === 0 ? 0.38 : 0.22 / idx) * (ch === 0 ? 1 : -0.92);
+      }
+    });
+  }
+  return buf;
+}
 
 interface AudioWindow extends Window {
   AudioContext?: typeof AudioContext;
@@ -793,6 +836,83 @@ function scheduleSound(ctx: BaseAudioContext, dest: AudioNode, id: SoundEffectId
       scheduleSound(ctx, dest, 'ambulanceSiren', t);
       break;
     }
+
+    case 'autoHorn': {
+      // Classic Indian three-wheeler auto-rickshaw high-pitched double-beep horn
+      scheduleHornPulse(ctx, dest, 540, 678, t, 0.13, 0.16, 2600, {
+        detuneCents: 11,
+        echoMix: 0.14,
+      });
+      scheduleHornPulse(ctx, dest, 548, 686, t + 0.19, 0.15, 0.18, 2700, {
+        detuneCents: 9,
+        echoMix: 0.16,
+      });
+      break;
+    }
+
+    case 'signalChime': {
+      // Clean minimalist smart-city signal phase change chime (G5 -> C6)
+      createToneEnvelope(ctx, dest, {
+        type: 'sine',
+        startFreq: 783.99,
+        startTime: t,
+        duration: 0.18,
+        gain: 0.08,
+        attack: 0.008,
+      });
+      createToneEnvelope(ctx, dest, {
+        type: 'triangle',
+        startFreq: 1046.5,
+        startTime: t + 0.065,
+        duration: 0.24,
+        gain: 0.055,
+        attack: 0.01,
+        filterFreq: 2800,
+      });
+      break;
+    }
+
+    case 'emergencyDispatch': {
+      // Authoritative yet calm three-note control-room dispatch chime (E5 -> B5 -> E6)
+      [659.25, 987.77, 1318.51].forEach((freq, idx) => {
+        const start = t + idx * 0.085;
+        createToneEnvelope(ctx, dest, {
+          type: idx === 2 ? 'sine' : 'triangle',
+          startFreq: freq,
+          startTime: start,
+          duration: idx === 2 ? 0.42 : 0.24,
+          gain: idx === 2 ? 0.11 : 0.085,
+          attack: 0.008,
+          filterFreq: 3400,
+        });
+      });
+      break;
+    }
+
+    case 'laneBlockAlert': {
+      // Soft double advisory tone for lane closure / diversion
+      createToneEnvelope(ctx, dest, {
+        type: 'triangle',
+        startFreq: 523.25,
+        endFreq: 493.88,
+        startTime: t,
+        duration: 0.15,
+        gain: 0.09,
+        attack: 0.008,
+        filterFreq: 1900,
+      });
+      createToneEnvelope(ctx, dest, {
+        type: 'triangle',
+        startFreq: 440.0,
+        endFreq: 415.3,
+        startTime: t + 0.17,
+        duration: 0.2,
+        gain: 0.095,
+        attack: 0.008,
+        filterFreq: 1750,
+      });
+      break;
+    }
   }
 }
 
@@ -812,11 +932,15 @@ const SOUND_DURATION_SEC: Record<SoundEffectId, number> = {
   sliderTick: 0.05,
   pedWalk: 0.28,
   carHorn: 0.6,
+  autoHorn: 0.42,
   busHorn: 0.64,
   ambulanceSiren: 2.38,
   policeSiren: 1.84,
   fireSiren: 2.78,
   sirenChirp: 2.38,
+  signalChime: 0.36,
+  emergencyDispatch: 0.64,
+  laneBlockAlert: 0.44,
 };
 
 const ALL_SOUND_IDS: SoundEffectId[] = Object.keys(SOUND_DURATION_SEC) as SoundEffectId[];
@@ -844,6 +968,7 @@ interface SirenLoopVoice {
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private reverbSend: GainNode | null = null;
   private buffers = new Map<SoundEffectId, AudioBuffer>();
   private lastPlayedAt = new Map<SoundEffectId, number>();
   private activeById = new Map<SoundEffectId, AudioBufferSourceNode>();
@@ -926,10 +1051,28 @@ class SoundEngine {
       const master = ctx.createGain();
       master.gain.setValueAtTime(BASE_MASTER_VOLUME * this.volume, ctx.currentTime);
       master.connect(compressor);
+
+      // Subtle procedural outdoor reverb send for spatial richness on horns/sirens/chimes
+      const reverbSend = ctx.createGain();
+      reverbSend.gain.setValueAtTime(0.2, ctx.currentTime);
+      try {
+        const convolver = ctx.createConvolver();
+        convolver.buffer = createUrbanImpulseBuffer(ctx, 0.54);
+        const wetFilter = ctx.createBiquadFilter();
+        wetFilter.type = 'lowpass';
+        wetFilter.frequency.setValueAtTime(2400, ctx.currentTime);
+        reverbSend.connect(convolver);
+        convolver.connect(wetFilter);
+        wetFilter.connect(master);
+      } catch {
+        // Fallback silently if ConvolverNode is unavailable
+      }
+
       compressor.connect(ctx.destination);
 
       this.ctx = ctx;
       this.masterGain = master;
+      this.reverbSend = reverbSend;
       return ctx;
     } catch {
       return null;
@@ -1461,18 +1604,23 @@ class SoundEngine {
     this.activeById.clear();
   }
 
-  public play(id: SoundEffectId, opts?: { force?: boolean }) {
+  public play(
+    id: SoundEffectId,
+    opts?: { force?: boolean; pan?: number; gainScale?: number },
+  ) {
     if (!this.enabled || typeof window === 'undefined') return;
     if (
       !opts?.force &&
       !this.sirensEnabled &&
       (id === 'carHorn' ||
+        id === 'autoHorn' ||
         id === 'busHorn' ||
         id === 'pedWalk' ||
         id === 'ambulanceSiren' ||
         id === 'policeSiren' ||
         id === 'fireSiren' ||
-        id === 'sirenChirp')
+        id === 'sirenChirp' ||
+        id === 'signalChime')
     ) {
       return;
     }
@@ -1518,12 +1666,51 @@ class SoundEngine {
       }
     }
 
+    const useReverb =
+      id === 'carHorn' ||
+      id === 'autoHorn' ||
+      id === 'busHorn' ||
+      id === 'ambulanceSiren' ||
+      id === 'policeSiren' ||
+      id === 'fireSiren' ||
+      id === 'sirenChirp' ||
+      id === 'signalChime' ||
+      id === 'emergencyDispatch' ||
+      id === 'nav' ||
+      id === 'success';
+    const gainScale =
+      opts?.gainScale !== undefined && Number.isFinite(opts.gainScale)
+        ? Math.max(0.1, Math.min(1.5, opts.gainScale))
+        : 1.0;
+    const panVal =
+      opts?.pan !== undefined && Number.isFinite(opts.pan)
+        ? Math.max(-0.85, Math.min(0.85, opts.pan))
+        : 0;
+
     const buffer = this.buffers.get(id);
     if (buffer) {
       try {
         const src = ctx.createBufferSource();
         src.buffer = buffer;
-        src.connect(this.masterGain);
+
+        let tailNode: AudioNode = src;
+        if (Math.abs(gainScale - 1.0) > 0.01) {
+          const vg = ctx.createGain();
+          vg.gain.setValueAtTime(gainScale, ctx.currentTime);
+          tailNode.connect(vg);
+          tailNode = vg;
+        }
+        if (Math.abs(panVal) > 0.02 && typeof ctx.createStereoPanner === 'function') {
+          const panner = ctx.createStereoPanner();
+          panner.pan.setValueAtTime(panVal, ctx.currentTime);
+          tailNode.connect(panner);
+          tailNode = panner;
+        }
+        tailNode.connect(this.masterGain);
+        if (useReverb && this.reverbSend) {
+          tailNode.connect(this.reverbSend);
+        }
+
         this.activeVoices.add(src);
         this.activeById.set(id, src);
         src.onended = () => {
@@ -1531,7 +1718,12 @@ class SoundEngine {
           if (this.activeById.get(id) === src) {
             this.activeById.delete(id);
           }
-          src.disconnect();
+          try {
+            src.disconnect();
+            if (tailNode !== src) tailNode.disconnect();
+          } catch {
+            // already disconnected
+          }
         };
         src.start(ctx.currentTime);
         return;

@@ -2,6 +2,7 @@ import { Music, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import type { AppSettings } from '../types/traffic';
 import { useSound } from '../context/SoundContext';
 import type { SoundEffectId } from '../utils/soundEngine';
+import { MUSIC_THEMES, MUSIC_THEME_ORDER } from '../utils/musicEngine';
 
 const SOUND_PREVIEW_ITEMS: Array<{ id: SoundEffectId; label: string }> = [
   { id: 'click', label: 'Click' },
@@ -17,7 +18,11 @@ const SOUND_PREVIEW_ITEMS: Array<{ id: SoundEffectId; label: string }> = [
   { id: 'select', label: 'Dropdown' },
   { id: 'sliderTick', label: 'Slider' },
   { id: 'pedWalk', label: 'Crosswalk Walk' },
+  { id: 'signalChime', label: 'Signal Chime' },
+  { id: 'emergencyDispatch', label: 'Dispatch Chime' },
+  { id: 'laneBlockAlert', label: 'Lane Block Alert' },
   { id: 'carHorn', label: 'Car Horn' },
+  { id: 'autoHorn', label: 'Auto-Rickshaw Horn' },
   { id: 'busHorn', label: 'Bus Horn' },
   { id: 'ambulanceSiren', label: 'Ambulance Siren' },
   { id: 'policeSiren', label: 'Police Siren' },
@@ -300,6 +305,31 @@ export function SettingsPage({
                 >
                   Preview Entrance
                 </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-[11px] font-semibold text-slate-600">Ambient music theme</span>
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Ambient music themes">
+                {MUSIC_THEME_ORDER.map((id) => {
+                  const theme = MUSIC_THEMES[id];
+                  const active = (settings.musicTheme ?? 'horizon') === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => sound.setMusicTheme(id)}
+                      title={theme.description}
+                      className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'border-blue-600 bg-blue-600 text-white shadow-2xs'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-blue-700'
+                      }`}
+                    >
+                      {theme.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

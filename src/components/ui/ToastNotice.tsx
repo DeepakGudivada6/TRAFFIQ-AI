@@ -19,7 +19,7 @@ export function ToastNotice({ message, tone = 'info', onDismiss }: ToastNoticePr
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 10, scale: 0.97 }}
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed right-5 bottom-5 z-50 flex max-w-sm overflow-hidden rounded-xl border border-slate-200/90 bg-white/98 text-sm text-slate-800 shadow-[0_14px_38px_-6px_rgba(15,23,42,0.16)] backdrop-blur-sm"
+          className="fixed right-5 bottom-5 z-50 flex max-w-sm overflow-hidden rounded-xl border border-slate-200 bg-white text-sm text-slate-800 shadow-[0_14px_38px_-6px_rgba(15,23,42,0.16)]"
         >
           <span
             aria-hidden="true"

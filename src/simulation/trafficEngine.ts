@@ -29,10 +29,16 @@ import {
   FixedTimeSignalController,
   HARD_MIN_PED_CLEAR_SEC,
   HARD_MIN_PED_WALK_SEC,
+  VEHICLE_PCU_WEIGHTS,
+  computeDemandScores,
+  computeSingleApproachScore,
+  estimateApproachDischargeRate,
   getPedSignal,
   getSignalForAxis,
+  predictNextPhase,
   sanitizeSignalConfig,
   type ApproachMetrics,
+  type ApproachVehicleTypeBreakdown,
   type ControllerDecision,
   type ControllerState,
   type IntersectionPhaseState,
@@ -53,7 +59,14 @@ export type {
 
 export type SimRunState = 'running' | 'paused' | 'stopped';
 export type VehicleMotionState = 'approaching' | 'queued' | 'crossing' | 'exiting';
-export type PedestrianState = 'waiting' | 'crossing' | 'arrived';
+export type PedestrianState =
+  | 'walking_footpath'
+  | 'waiting'
+  | 'checking_traffic'
+  | 'crossing'
+  | 'walking_exit'
+  | 'walking_shoulder'
+  | 'arrived';
 
 export type SimEventCategory =
   | 'signal'
@@ -90,7 +103,9 @@ export type SimScenarioId =
   | 'evening_rush'
   | 'heavy_congestion'
   | 'lane_blockage'
-  | 'pedestrian_heavy';
+  | 'pedestrian_heavy'
+  | 'unequal_50_3_12_8'
+  | 'emergency_priority';
 
 export interface SimScenarioDef {
   id: SimScenarioId;
@@ -348,8 +363,8 @@ export interface SimPedestrianEntity {
   fromCorner: 0 | 1;
   toCorner: 0 | 1;
   queueSlot: number;
-  progress: number; // 0..length (meters along crosswalk)
-  speed: number; // m/s (1.35..1.65)
+  progress: number; // 0..length (meters along crosswalk or current footpath segment)
+  speed: number; // m/s (1.25..1.65)
   length: number;
   arrivalTime: number;
   waitingTime: number;
@@ -358,24 +373,51 @@ export interface SimPedestrianEntity {
   prevPosition: Vec2;
   heading: number;
   shirtVariant: number;
+  /** True when walking on the raised sidewalk / footpath; false for no-footpath road margin mode. */
+  onFootpath: boolean;
+  /** Optional footpath segment start/end used during approach & exit walking states. */
+  pathStart?: Vec2;
+  pathEnd?: Vec2;
+  /** Curb wait / traffic check timer before stepping onto zebra crossing. */
+  checkTimer?: number;
+  /** Associated road ID when walking along a no-footpath road margin. */
+  shoulderRoadId?: string;
+  /** World-space lateral margin direction when no footpath is present. */
+  facingOncomingTraffic?: boolean;
 }
 
 export interface IntersectionSignalSnapshot {
   id: IntersectionId;
   name: string;
   phaseState: IntersectionPhaseState;
+  nextPhaseState: IntersectionPhaseState;
   phaseElapsedSec: number;
   phaseRemainingSec: number;
+  currentGreenTargetSec: number;
   nsPhase: SignalPhase;
   ewPhase: SignalPhase;
   pedestrianSignal: PedestrianSignal;
   nsQueue: number;
   ewQueue: number;
+  nsDemandScore: number;
+  ewDemandScore: number;
+  pedDemandScore: number;
+  nsCalculatedGreenSec: number;
+  ewCalculatedGreenSec: number;
+  nsEstimatedClearable: number;
+  ewEstimatedClearable: number;
+  approachDemandScores: Record<CardinalDir, number>;
+  completedCycles: number;
+  greenTimeSecByAxis: { NS: number; EW: number; PED: number };
+  greenTimeSecByApproach: Record<CardinalDir, number>;
   waitingPedestrians: number;
   crossingPedestrians: number;
+  walkingFootpathPedestrians: number;
   pedWaitingBySide: Record<CardinalDir, number>;
   pedRequestActive: boolean;
   emergencyPriorityAxis: 'NS' | 'EW' | null;
+  emergencyIntent: TurnIntent | null;
+  emergencyApproach: CardinalDir | null;
   inBoxVehicles: number;
   safetyHoldActive: boolean;
   approachMetrics: Record<CardinalDir, ApproachMetrics>;
@@ -432,6 +474,7 @@ export interface SimulationConfig {
   allRedSec: number;
   minPedWalkSec: number;
   pedClearSec: number;
+  pedWalkSpeedMps?: number;
   minGreenSec: number;
   maxGreenSec: number;
   starvationThresholdSec: number;
@@ -441,6 +484,8 @@ export interface SafetyViolationReport {
   vehicleOverlaps: string[];
   vehiclePedConflicts: string[];
   signalPhaseConflicts: string[];
+  footpathViolations: string[];
+  midRoadCrossings: string[];
   valid: boolean;
 }
 
@@ -453,6 +498,8 @@ export interface TrafficMetricsSnapshot {
   runState: SimRunState;
   activeVehicles: number;
   queuedVehicles: number;
+  maxQueueLength: number;
+  avgQueueLength: number;
   pendingEntryVehicles: number;
   completedVehicles: number;
   completedByType: Record<SimVehicleType, number>;
@@ -463,13 +510,19 @@ export interface TrafficMetricsSnapshot {
   avgWaitSec: number;
   waitingPedestrians: number;
   crossingPedestrians: number;
+  walkingFootpathPedestrians: number;
   completedPedestrians: number;
   totalPedWaitSec: number;
   avgPedWaitSec: number;
   phaseTransitionCount: number;
+  totalCompletedCycles: number;
   activeEmergencyCount: number;
+  emergencyClearanceTimeSec: number | null;
+  lastEmergencyClearanceTimeSec: number | null;
+  completedEmergencyClearances: number;
   activeScenarioId: SimScenarioId;
   blockedLanes: LaneBlockage[];
+  noFootpathRoads: string[];
   eventLog: SimEventEntry[];
   countsByType: Record<SimVehicleType, number>;
   intersections: Record<IntersectionId, IntersectionSignalSnapshot>;
@@ -524,6 +577,7 @@ export const DEFAULT_SIM_CONFIG: SimulationConfig = {
   allRedSec: DEFAULT_SIGNAL_TIMING_CONFIG.allRedSec,
   minPedWalkSec: MIN_PED_CROSS_DURATION_SEC,
   pedClearSec: MIN_PED_CLEAR_DURATION_SEC,
+  pedWalkSpeedMps: DEFAULT_SIGNAL_TIMING_CONFIG.pedWalkSpeedMps,
   minGreenSec: DEFAULT_SIGNAL_TIMING_CONFIG.minGreenSec,
   maxGreenSec: DEFAULT_SIGNAL_TIMING_CONFIG.maxGreenSec,
   starvationThresholdSec: DEFAULT_SIGNAL_TIMING_CONFIG.starvationThresholdSec,
@@ -779,11 +833,19 @@ export class TrafficNetworkEngine {
     INT_B: 'EW_GREEN',
   };
   private blockedLanes = new Map<string, LaneBlockage>();
+  private noFootpathRoads = new Set<string>();
+  private approachBacklogByRoad: Record<string, ScheduledVehicleArrival[]> = {};
   private pedRequestPending: Record<IntersectionId, boolean> = { INT_A: false, INT_B: false };
   private lastEmergencyAxisByInt: Record<IntersectionId, 'NS' | 'EW' | null> = {
     INT_A: null,
     INT_B: null,
   };
+  private emergencyDispatchedAt = new Map<string, number>();
+  private emergencyClearanceTimesSec: number[] = [];
+  private lastEmergencyClearanceTimeSec: number | null = null;
+  private maxQueueLength = 0;
+  private queueSampleSum = 0;
+  private queueSampleCount = 0;
   private emergencyPriorityPaused = false;
   private activeScenarioId: SimScenarioId = 'normal';
   private eventLog: SimEventEntry[] = [];
@@ -801,6 +863,8 @@ export class TrafficNetworkEngine {
     vehicleOverlaps: [],
     vehiclePedConflicts: [],
     signalPhaseConflicts: [],
+    footpathViolations: [],
+    midRoadCrossings: [],
     valid: true,
   };
 
@@ -832,6 +896,7 @@ export class TrafficNetworkEngine {
       allRedSec: this.config.allRedSec,
       minPedWalkSec: this.config.minPedWalkSec,
       pedClearSec: this.config.pedClearSec,
+      pedWalkSpeedMps: this.config.pedWalkSpeedMps ?? DEFAULT_SIGNAL_TIMING_CONFIG.pedWalkSpeedMps,
       minGreenSec: this.config.minGreenSec,
       maxGreenSec: this.config.maxGreenSec,
       starvationThresholdSec: this.config.starvationThresholdSec,
@@ -894,6 +959,13 @@ export class TrafficNetworkEngine {
       'lane',
       `Lane blocked: ${roadId} Lane ${lane + 1} (${reason}). Upstream traffic is merging or queueing safely.`,
     );
+    const otherLane: LaneIndex = lane === 0 ? 1 : 0;
+    if (this.blockedLanes.has(`${roadId}:${otherLane}`)) {
+      this.pushEvent(
+        'lane',
+        `Advisory: Both lanes on ${roadId} are now blocked — approach traffic is fully halted until one lane reopens.`,
+      );
+    }
     return true;
   }
 
@@ -920,7 +992,7 @@ export class TrafficNetworkEngine {
     for (let i = 0; i < count; i++) {
       const targetSide = sides[i % sides.length];
       const corner: 0 | 1 = (i % 2) as 0 | 1;
-      if (this.spawnPedestrian(intersectionId, targetSide, corner)) {
+      if (this.spawnPedestrian(intersectionId, targetSide, corner, undefined, true)) {
         spawned += 1;
       }
     }
@@ -974,6 +1046,7 @@ export class TrafficNetworkEngine {
     }
     unit.emergencyCategory = category;
     unit.emergencyLabel = opts?.label ?? `${category} Unit`;
+    this.emergencyDispatchedAt.set(unit.id, this.simTimeSec);
     this.emergencyPriorityPaused = false;
     this.pushEvent(
       'emergency',
@@ -984,6 +1057,196 @@ export class TrafficNetworkEngine {
       }`,
     );
     return unit;
+  }
+
+  /** Configures whether a road segment has a dedicated footpath (false enables Test E safe shoulder mode). */
+  public setRoadHasFootpath(roadId: string, hasFootpath: boolean) {
+    if (!ROADS[roadId]) return;
+    if (hasFootpath) {
+      this.noFootpathRoads.delete(roadId);
+      this.pushEvent('pedestrian', `Footpath restored on ${roadId}. Pedestrians will use the raised sidewalk.`);
+    } else {
+      this.noFootpathRoads.add(roadId);
+      this.pushEvent(
+        'pedestrian',
+        `No-footpath mode active on ${roadId}. Pedestrians must walk on the extreme right margin facing oncoming traffic.`,
+      );
+    }
+  }
+
+  public getNoFootpathRoads(): string[] {
+    return Array.from(this.noFootpathRoads);
+  }
+
+  public setApproachCounts(
+    intersectionId: IntersectionId,
+    counts: Record<CardinalDir, number>,
+    opts?: { preservePedestrians?: boolean; startPhase?: IntersectionPhaseState },
+  ) {
+    const intDef = INTERSECTIONS[intersectionId];
+    // Clear existing vehicles & backlogs on the target intersection's incoming approaches for exact setup
+    const targetRoads = new Set(Object.values(intDef.incoming));
+    this.vehicles = this.vehicles.filter((v) => !targetRoads.has(v.roadId));
+    for (const rId of targetRoads) {
+      this.approachBacklogByRoad[rId] = [];
+    }
+
+    let placedTotal = 0;
+    let backlogTotal = 0;
+
+    for (const dir of ['N', 'S', 'E', 'W'] as CardinalDir[]) {
+      const targetCount = Math.max(0, Math.min(120, Math.round(counts[dir] ?? 0)));
+      const roadId = intDef.incoming[dir];
+      const road = ROADS[roadId];
+      if (!road) continue;
+
+      const laneCursor: [number, number] = [road.length - 3.2, road.length - 3.2];
+      const backlog: ScheduledVehicleArrival[] = [];
+
+      for (let i = 0; i < targetCount; i++) {
+        const lane: LaneIndex = (i % 2) as LaneIndex;
+        const type = this.pickVehicleType();
+        const spec = VEHICLE_SPECS[type];
+        const sCandidate = laneCursor[lane] - spec.length * 0.5;
+        if (sCandidate >= spec.length * 0.6 + 0.5) {
+          const spawned = this.spawnVehicleAt(roadId, lane, type, sCandidate, false);
+          if (spawned) {
+            spawned.speed = 0;
+            spawned.state = 'queued';
+            spawned.waitingTime = this.rng.range(1.5, 4.5);
+            laneCursor[lane] = sCandidate - spec.length * 0.5 - 2.3;
+            placedTotal += 1;
+            continue;
+          }
+        }
+        // Store excess waiting vehicles in the real FIFO upstream waiting queue
+        const { route, firstTurn } = this.buildRoute(roadId, lane);
+        backlog.push({
+          seq: i + 1,
+          timeSec: this.simTimeSec,
+          roadId,
+          lane,
+          type,
+          turnIntent: firstTurn,
+          route,
+        });
+        backlogTotal += 1;
+      }
+      this.approachBacklogByRoad[roadId] = backlog;
+    }
+
+    if (opts?.startPhase) {
+      const c = this.controllers[intersectionId];
+      c.phaseState = opts.startPhase;
+      c.phaseElapsed = 0;
+      c.phaseTargetDuration = opts.startPhase.endsWith('GREEN') ? Math.max(this.config.minGreenSec, 10) : this.config.amberSec;
+      this.lastPhaseByInt[intersectionId] = opts.startPhase;
+    }
+
+    if (!opts?.preservePedestrians) {
+      this.pedestrians = this.pedestrians.filter((p) => p.intersectionId !== intersectionId);
+      this.spawnPedestrian(intersectionId, 'N', 0, undefined, true);
+      this.spawnPedestrian(intersectionId, 'W', 1, undefined, true);
+    }
+
+    this.maxQueueLength = Math.max(this.maxQueueLength, placedTotal + backlogTotal);
+    this.pushEvent(
+      'scenario',
+      `${intersectionId} approach counts applied: N=${counts.N}, S=${counts.S}, E=${counts.E}, W=${counts.W} (${placedTotal} visible on asphalt, ${backlogTotal} queued upstream FIFO).`,
+    );
+  }
+
+  /** Scenario 1: Exact Unequal Traffic Density (N=50, S=3, E=12, W=8) on target intersection. */
+  public runUnequalTrafficScenario(intersectionId: IntersectionId = 'INT_A') {
+    this.reset(this.config.seed, false);
+    this.activeScenarioId = 'unequal_50_3_12_8';
+    this.updateConfig({
+      vehicleArrivalRatePerMin: 6,
+      nsArrivalMultiplier: 1.65,
+      ewArrivalMultiplier: 0.75,
+      pedestrianArrivalRatePerMin: 8,
+    });
+    this.setApproachCounts(
+      intersectionId,
+      { N: 50, S: 3, E: 12, W: 8 },
+      { startPhase: 'EW_GREEN' },
+    );
+    // Prime moderate traffic on the secondary junction so the corridor feels alive
+    const otherInt: IntersectionId = intersectionId === 'INT_A' ? 'INT_B' : 'INT_A';
+    this.setApproachCounts(otherInt, { N: 4, S: 4, E: 3, W: 3 }, { startPhase: 'NS_GREEN' });
+    this.pushEvent(
+      'scenario',
+      `UNEQUAL TRAFFIC SCENARIO started at ${intersectionId}: N=50, S=3, E=12, W=8. High-demand N/S will receive longer dynamic green while low-demand E/W stays shorter.`,
+    );
+  }
+
+  /** Emergency Scenario Test: N=35, S=20, E=15, W=10 + Ambulance approaching from East travelling straight. */
+  public runEmergencyPriorityScenario(intersectionId: IntersectionId = 'INT_A'): SimVehicleEntity | null {
+    this.reset(this.config.seed, false);
+    this.activeScenarioId = 'emergency_priority';
+    this.updateConfig({
+      vehicleArrivalRatePerMin: 7,
+      nsArrivalMultiplier: 1.2,
+      ewArrivalMultiplier: 0.9,
+      pedestrianArrivalRatePerMin: 8,
+    });
+    // Start INT_A in NS_GREEN so the conflicting phase MUST safely transition via yellow + all-red!
+    this.setApproachCounts(
+      intersectionId,
+      { N: 35, S: 20, E: 15, W: 10 },
+      { startPhase: 'NS_GREEN' },
+    );
+    const eastRoadId = INTERSECTIONS[intersectionId].incoming.E;
+    const westExitId = INTERSECTIONS[intersectionId].outgoing.W;
+    // Place the Ambulance clearly on the East approach (inner/shoulder clear slot or behind front group)
+    // travelling straight E -> W across the intersection.
+    const road = ROADS[eastRoadId];
+    const ambRoute =
+      eastRoadId === 'B_E_IN' ? ['B_E_IN', 'LINK_BA', 'A_W_OUT'] : [eastRoadId, westExitId];
+    let amb: SimVehicleEntity | null = null;
+    for (const lane of [0, 1] as LaneIndex[]) {
+      // Remove at most one rear vehicle slot if road is completely packed so the Ambulance sits visibly on East
+      const rearS = Math.max(4.5, road.length * 0.22);
+      amb = this.spawnVehicleAt(eastRoadId, lane, 'Emergency', rearS, true, {
+        route: ambRoute,
+        firstTurn: 'straight',
+      });
+      if (amb) break;
+    }
+    if (!amb) {
+      // Make room at rear of East lane 0 by moving one East vehicle into FIFO backlog (exact total E=15 preserved!)
+      const eastVehs = this.vehicles
+        .filter((v) => v.roadId === eastRoadId && v.currentLane === 0 && v.connectorKey === null)
+        .sort((a, b) => a.progress - b.progress);
+      if (eastVehs.length > 0) {
+        const moved = eastVehs[0];
+        this.vehicles = this.vehicles.filter((v) => v.id !== moved.id);
+        this.approachBacklogByRoad[eastRoadId] = this.approachBacklogByRoad[eastRoadId] ?? [];
+        this.approachBacklogByRoad[eastRoadId].unshift({
+          seq: moved.numericId,
+          timeSec: this.simTimeSec,
+          roadId: eastRoadId,
+          lane: 0,
+          type: moved.type,
+          turnIntent: moved.turnIntent,
+          route: moved.route,
+        });
+        amb = this.spawnVehicleAt(eastRoadId, 0, 'Emergency', Math.max(4.2, moved.progress), true, {
+          route: ambRoute,
+          firstTurn: 'straight',
+        });
+      }
+    }
+    if (amb) {
+      amb.emergencyCategory = 'Ambulance';
+      amb.emergencyLabel = 'Ambulance Unit (East Straight)';
+      this.emergencyDispatchedAt.set(amb.id, this.simTimeSec);
+      this.pushEvent(
+        'emergency',
+        `EMERGENCY PRIORITY SCENARIO started at ${intersectionId}: N=35, S=20, E=15, W=10 + Ambulance ${amb.id} approaching from East (straight through).`,
+      );
+    }
+    return amb;
   }
 
   public setEmergencyPriorityPaused(paused: boolean) {
@@ -1061,6 +1324,8 @@ export class TrafficNetworkEngine {
     if (def.triggerPedWave) {
       this.triggerPedestrianRequest('INT_A', undefined, 4);
       this.triggerPedestrianRequest('INT_B', undefined, 4);
+    } else {
+      this.pedRequestPending = { INT_A: false, INT_B: false };
     }
     this.pushEvent('scenario', `Scenario activated: ${def.label} — ${def.description}`);
   }
@@ -1131,8 +1396,16 @@ export class TrafficNetworkEngine {
     this.cumulativePedWait = 0;
     this.phaseTransitionCount = 0;
     this.blockedLanes.clear();
+    this.noFootpathRoads.clear();
+    this.approachBacklogByRoad = {};
     this.pedRequestPending = { INT_A: false, INT_B: false };
     this.lastEmergencyAxisByInt = { INT_A: null, INT_B: null };
+    this.emergencyDispatchedAt.clear();
+    this.emergencyClearanceTimesSec = [];
+    this.lastEmergencyClearanceTimeSec = null;
+    this.maxQueueLength = 0;
+    this.queueSampleSum = 0;
+    this.queueSampleCount = 0;
     this.emergencyPriorityPaused = false;
     this.activeScenarioId = 'normal';
     this.eventLog = [];
@@ -1152,6 +1425,7 @@ export class TrafficNetworkEngine {
     this.arrivalHistoryByRoad = {};
     for (const id of Object.keys(ROADS)) {
       this.arrivalHistoryByRoad[id] = [];
+      this.approachBacklogByRoad[id] = [];
     }
     for (const id of ENTRY_ROAD_IDS) {
       this.spawnAccumByRoad[id] = 0;
@@ -1344,6 +1618,18 @@ export class TrafficNetworkEngine {
   public computeApproachMetrics(intId: IntersectionId): Record<CardinalDir, ApproachMetrics> {
     const intDef = INTERSECTIONS[intId];
     const c = this.controllers[intId];
+    const timing = sanitizeSignalConfig({
+      fixedNsGreenSec: this.config.nsGreenSec,
+      fixedEwGreenSec: this.config.ewGreenSec,
+      amberSec: this.config.amberSec,
+      allRedSec: this.config.allRedSec,
+      minPedWalkSec: this.config.minPedWalkSec,
+      pedClearSec: this.config.pedClearSec,
+      pedWalkSpeedMps: this.config.pedWalkSpeedMps ?? DEFAULT_SIGNAL_TIMING_CONFIG.pedWalkSpeedMps,
+      minGreenSec: this.config.minGreenSec,
+      maxGreenSec: this.config.maxGreenSec,
+      starvationThresholdSec: this.config.starvationThresholdSec,
+    });
     const out = {} as Record<CardinalDir, ApproachMetrics>;
 
     for (const dir of ['N', 'S', 'E', 'W'] as CardinalDir[]) {
@@ -1355,6 +1641,14 @@ export class TrafficNetworkEngine {
       let totalVehicles = 0;
       let waitSum = 0;
       let maxWaitSec = 0;
+      let pcuEquivalent = 0;
+      const vehicleTypes: ApproachVehicleTypeBreakdown = {
+        Car: 0,
+        Motorcycle: 0,
+        Bus: 0,
+        Truck: 0,
+        Emergency: 0,
+      };
 
       for (const v of this.vehicles) {
         if (v.connectorKey === null && v.roadId === roadId) {
@@ -1362,12 +1656,31 @@ export class TrafficNetworkEngine {
           waitSum += v.waitingTime;
           if (v.waitingTime > maxWaitSec) maxWaitSec = v.waitingTime;
           if (v.state === 'queued' || v.speed < 0.85) queueLength += 1;
+          vehicleTypes[v.type] += 1;
+          pcuEquivalent += VEHICLE_PCU_WEIGHTS[v.type];
+        }
+      }
+
+      // Include real FIFO upstream backlog vehicles waiting to enter this approach
+      const backlog = this.approachBacklogByRoad[roadId];
+      const backlogCount = backlog ? backlog.length : 0;
+      if (backlog && backlogCount > 0) {
+        for (const bv of backlog) {
+          totalVehicles += 1;
+          queueLength += 1;
+          const bWait = Math.max(0, this.simTimeSec - bv.timeSec);
+          waitSum += bWait;
+          if (bWait > maxWaitSec) maxWaitSec = bWait;
+          vehicleTypes[bv.type] += 1;
+          pcuEquivalent += VEHICLE_PCU_WEIGHTS[bv.type];
         }
       }
 
       let pedestrianWaiting = 0;
       for (const p of this.pedestrians) {
-        if (p.crosswalkId === cwId && p.state === 'waiting') pedestrianWaiting += 1;
+        if (p.crosswalkId === cwId && (p.state === 'waiting' || p.state === 'checking_traffic')) {
+          pedestrianWaiting += 1;
+        }
       }
 
       // Connected-intersection downstream link pressure (straight continuation if link exists)
@@ -1378,7 +1691,10 @@ export class TrafficNetworkEngine {
           ? this.computeRoadDensity(outgoingRoadId)
           : 0;
 
-      out[dir] = {
+      const densityBase = this.computeRoadDensity(roadId);
+      const densityWithBacklog = Math.min(1, densityBase + backlogCount * 0.04);
+
+      const metric: ApproachMetrics = {
         approach: dir,
         roadId,
         queueLength,
@@ -1386,14 +1702,20 @@ export class TrafficNetworkEngine {
         arrivalRatePerMin: Number(this.getRollingArrivalRatePerMin(roadId).toFixed(1)),
         avgWaitSec: totalVehicles > 0 ? Number((waitSum / totalVehicles).toFixed(1)) : 0,
         maxWaitSec: Number(maxWaitSec.toFixed(1)),
-        density: Number(this.computeRoadDensity(roadId).toFixed(2)),
+        density: Number(densityWithBacklog.toFixed(2)),
         pedestrianWaiting,
         currentPhase: getSignalForAxis(c.phaseState, axis),
         timeSinceLastGreenSec: Number(
           (axis === 'NS' ? c.timeSinceGreenNS : c.timeSinceGreenEW).toFixed(1),
         ),
         downstreamLinkDensity: Number(downstreamLinkDensity.toFixed(2)),
+        pcuEquivalent: Number(pcuEquivalent.toFixed(1)),
+        vehicleTypes,
+        backlogCount,
       };
+      metric.dischargeRateVehPerSec = estimateApproachDischargeRate(metric, timing);
+      metric.demandScore = computeSingleApproachScore(metric, timing);
+      out[dir] = metric;
     }
 
     return out;
@@ -1404,12 +1726,16 @@ export class TrafficNetworkEngine {
     side: CardinalDir,
     fromCorner: 0 | 1,
     overrideSpeed?: number,
+    spawnDirectlyAtCurb = false,
   ): SimPedestrianEntity | null {
     const cw = CROSSWALKS_BY_INT[intersectionId].find((c) => c.side === side);
     if (!cw) return null;
 
     const waitingSameCorner = this.pedestrians.filter(
-      (p) => p.crosswalkId === cw.id && p.state === 'waiting' && p.fromCorner === fromCorner,
+      (p) =>
+        p.crosswalkId === cw.id &&
+        (p.state === 'waiting' || p.state === 'checking_traffic') &&
+        p.fromCorner === fromCorner,
     );
     if (waitingSameCorner.length >= 6) return null;
 
@@ -1422,15 +1748,35 @@ export class TrafficNetworkEngine {
     const mag = Math.hypot(dx, dz) || 1;
     const tx = dx / mag;
     const tz = dz / mag;
-    // Place waiting pedestrians neatly back from the kerb in a compact waiting cluster
+    // Place waiting spot neatly back from the curb in a compact sidewalk pocket
     const row = Math.floor(queueSlot / 2);
     const col = queueSlot % 2 === 0 ? -0.45 : 0.45;
     const perpX = -tz;
     const perpZ = tx;
-    const x = startPt.x - tx * (0.4 + row * 0.65) + perpX * col;
-    const z = startPt.z - tz * (0.4 + row * 0.65) + perpZ * col;
+    const waitX = startPt.x - tx * (0.4 + row * 0.65) + perpX * col;
+    const waitZ = startPt.z - tz * (0.4 + row * 0.65) + perpZ * col;
+
+    // Determine outward footpath direction (along continuous sidewalk away from the junction)
+    const intDef = INTERSECTIONS[intersectionId];
+    const outDirX = side === 'E' ? 1 : side === 'W' ? -1 : 0;
+    const outDirZ = side === 'S' ? 1 : side === 'N' ? -1 : 0;
+    const approachDist = spawnDirectlyAtCurb ? 0 : this.rng.range(9.0, 22.0);
+    const spawnX = waitX + outDirX * approachDist;
+    const spawnZ = waitZ + outDirZ * approachDist;
+    const heading = spawnDirectlyAtCurb
+      ? Math.atan2(tx, tz)
+      : Math.atan2(waitX - spawnX, waitZ - spawnZ);
 
     const numericId = this.nextPedNum++;
+    const walkSpeed =
+      overrideSpeed ??
+      Math.max(
+        0.9,
+        (this.config.pedWalkSpeedMps ?? DEFAULT_SIGNAL_TIMING_CONFIG.pedWalkSpeedMps) +
+          this.rng.range(-0.1, 0.25),
+      );
+    void intDef;
+
     const ped: SimPedestrianEntity = {
       id: `PED-${String(numericId).padStart(4, '0')}`,
       numericId,
@@ -1440,17 +1786,64 @@ export class TrafficNetworkEngine {
       toCorner,
       queueSlot,
       progress: 0,
-      speed: overrideSpeed ?? this.rng.range(1.4, 1.65),
-      length: cw.length,
+      speed: walkSpeed,
+      length: spawnDirectlyAtCurb ? cw.length : Math.hypot(waitX - spawnX, waitZ - spawnZ),
       arrivalTime: this.simTimeSec,
       waitingTime: 0,
-      state: 'waiting',
-      position: { x, z },
-      prevPosition: { x, z },
-      heading: Math.atan2(tx, tz),
+      state: spawnDirectlyAtCurb ? 'waiting' : 'walking_footpath',
+      position: { x: spawnX, z: spawnZ },
+      prevPosition: { x: spawnX, z: spawnZ },
+      heading,
       shirtVariant: numericId % 6,
+      onFootpath: true,
+      pathStart: spawnDirectlyAtCurb ? undefined : { x: spawnX, z: spawnZ },
+      pathEnd: spawnDirectlyAtCurb ? undefined : { x: waitX, z: waitZ },
+      checkTimer: 0,
     };
 
+    this.pedestrians.push(ped);
+    return ped;
+  }
+
+  /** Spawns a pedestrian on a road marked without a footpath (Test E: extreme right margin facing oncoming traffic). */
+  public spawnShoulderPedestrian(roadId: string, startS = 6): SimPedestrianEntity | null {
+    const road = ROADS[roadId];
+    if (!road) return null;
+    this.setRoadHasFootpath(roadId, false);
+    // Indian LHT: traffic travels along (tx, tz) on the LEFT side; right-side margin is (-tz, tx)
+    // Walking OPPOSITE to (tx, tz) means facing oncoming traffic on the extreme edge.
+    const marginOffset = -(9.0 - 0.55); // opposite of left unit vector (tz, -tx) -> extreme right edge of oncoming side
+    const rx = road.tz * marginOffset;
+    const rz = -road.tx * marginOffset;
+    const sStart = Math.max(2, Math.min(road.length - 6, road.length - startS));
+    const sEnd = 2.0;
+    const startPt = { x: road.x0 + road.tx * sStart + rx, z: road.z0 + road.tz * sStart + rz };
+    const endPt = { x: road.x0 + road.tx * sEnd + rx, z: road.z0 + road.tz * sEnd + rz };
+    const numericId = this.nextPedNum++;
+    const ped: SimPedestrianEntity = {
+      id: `PED-${String(numericId).padStart(4, '0')}`,
+      numericId,
+      intersectionId: road.toIntersection ?? 'INT_A',
+      crosswalkId: `${road.toIntersection ?? 'INT_A'}_CW_${road.toApproach ?? 'N'}`,
+      fromCorner: 0,
+      toCorner: 1,
+      queueSlot: 0,
+      progress: 0,
+      speed: this.config.pedWalkSpeedMps ?? 1.35,
+      length: Math.hypot(endPt.x - startPt.x, endPt.z - startPt.z),
+      arrivalTime: this.simTimeSec,
+      waitingTime: 0,
+      state: 'walking_shoulder',
+      position: { ...startPt },
+      prevPosition: { ...startPt },
+      heading: Math.atan2(endPt.x - startPt.x, endPt.z - startPt.z),
+      shirtVariant: numericId % 6,
+      onFootpath: false,
+      pathStart: startPt,
+      pathEnd: endPt,
+      shoulderRoadId: roadId,
+      facingOncomingTraffic: true,
+    };
     this.pedestrians.push(ped);
     return ped;
   }
@@ -1508,7 +1901,30 @@ export class TrafficNetworkEngine {
     // 4. Vehicle kinematics, car-following queues, signal compliance, and turn connectors
     this.updateVehicles(dt);
 
-    // 5. Periodic safety invariant verification (every 5 ticks / 0.25s)
+    // 5. Periodic queue-length sampling (every 4 ticks / 0.2s)
+    if (this.tickCount % 4 === 0) {
+      let currentQueue = 0;
+      for (const v of this.vehicles) {
+        if (v.state === 'queued' || (v.speed < 0.8 && v.connectorKey === null && ROADS[v.roadId].toIntersection)) {
+          currentQueue += 1;
+        }
+      }
+      for (const roadId of Object.keys(this.approachBacklogByRoad)) {
+        currentQueue += this.approachBacklogByRoad[roadId].length;
+      }
+      if (this.schedule) {
+        for (const roadId of ENTRY_ROAD_IDS) {
+          currentQueue += this.pendingEntryByRoad[roadId]?.length ?? 0;
+        }
+      }
+      if (currentQueue > this.maxQueueLength) {
+        this.maxQueueLength = currentQueue;
+      }
+      this.queueSampleSum += currentQueue;
+      this.queueSampleCount += 1;
+    }
+
+    // 6. Periodic safety invariant verification (every 5 ticks / 0.25s)
     if (this.tickCount % 5 === 0) {
       this.lastSafetyCheck = this.checkSafetyInvariants();
     }
@@ -1525,7 +1941,9 @@ export class TrafficNetworkEngine {
   private getWaitingPedCount(intId: IntersectionId): number {
     let count = 0;
     for (const p of this.pedestrians) {
-      if (p.intersectionId === intId && p.state === 'waiting') count++;
+      if (p.intersectionId === intId && (p.state === 'waiting' || p.state === 'checking_traffic')) {
+        count++;
+      }
     }
     return count;
   }
@@ -1563,7 +1981,7 @@ export class TrafficNetworkEngine {
       const road = ROADS[v.roadId];
       if (road.toIntersection === intersectionId && road.toApproach) {
         const distToLine = Math.max(0, road.length - (v.progress + v.length * 0.5));
-        if (distToLine < 42 && (!best || distToLine < best.distToLine)) {
+        if (distToLine < 48 && (!best || distToLine < best.distToLine)) {
           best = {
             axis: road.toApproach === 'N' || road.toApproach === 'S' ? 'NS' : 'EW',
             vehicle: v,
@@ -1641,7 +2059,11 @@ export class TrafficNetworkEngine {
       const c = this.controllers[intDef.id];
       let maxPedWaitSec = 0;
       for (const p of this.pedestrians) {
-        if (p.intersectionId === intDef.id && p.state === 'waiting' && p.waitingTime > maxPedWaitSec) {
+        if (
+          p.intersectionId === intDef.id &&
+          (p.state === 'waiting' || p.state === 'checking_traffic') &&
+          p.waitingTime > maxPedWaitSec
+        ) {
           maxPedWaitSec = p.waitingTime;
         }
       }
@@ -1699,6 +2121,24 @@ export class TrafficNetworkEngine {
   }
 
   private updateSpawns(dt: number) {
+    // 0. Always drain any real FIFO upstream approach backlog onto visible asphalt as space opens
+    for (const roadId of Object.keys(this.approachBacklogByRoad)) {
+      const backlog = this.approachBacklogByRoad[roadId];
+      if (!backlog || backlog.length === 0) continue;
+      const head = backlog[0];
+      const s0 = VEHICLE_SPECS[head.type].length * 0.6;
+      const plan = { route: head.route, firstTurn: head.turnIntent };
+      const altLane: LaneIndex = head.lane === 0 ? 1 : 0;
+      const spawned =
+        this.spawnVehicleAt(roadId, head.lane, head.type, s0, false, plan) ??
+        this.spawnVehicleAt(roadId, altLane, head.type, s0, false, plan);
+      if (spawned) {
+        spawned.waitingTime = Math.max(0, this.simTimeSec - head.timeSec);
+        spawned.arrivalTime = head.timeSec;
+        backlog.shift();
+      }
+    }
+
     if (this.schedule) {
       // Strictly replay identical pre-generated arrival schedule
       while (
@@ -1803,7 +2243,28 @@ export class TrafficNetworkEngine {
 
     const remaining: SimPedestrianEntity[] = [];
     for (const p of this.pedestrians) {
-      const cw = cwMap.get(p.crosswalkId)!;
+      if (p.state === 'walking_shoulder') {
+        const start = p.pathStart ?? p.position;
+        const end = p.pathEnd ?? p.position;
+        const dx = end.x - start.x;
+        const dz = end.z - start.z;
+        const totalDist = Math.hypot(dx, dz) || 1;
+        p.progress += p.speed * dt;
+        const clamped = Math.min(totalDist, p.progress);
+        p.position.x = start.x + (dx / totalDist) * clamped;
+        p.position.z = start.z + (dz / totalDist) * clamped;
+        p.heading = Math.atan2(dx, dz);
+        if (p.progress >= totalDist) {
+          p.state = 'arrived';
+          this.completedPedestrians += 1;
+        } else {
+          remaining.push(p);
+        }
+        continue;
+      }
+
+      const cw = cwMap.get(p.crosswalkId);
+      if (!cw) continue;
       const controller = this.controllers[p.intersectionId];
       const pedSig = getPedSignal(controller.phaseState);
       const startPt = p.fromCorner === 0 ? cw.cornerA : cw.cornerB;
@@ -1813,21 +2274,63 @@ export class TrafficNetworkEngine {
       const tx = dx / cw.length;
       const tz = dz / cw.length;
 
-      if (p.state === 'waiting') {
+      if (p.state === 'walking_footpath') {
+        const fStart = p.pathStart ?? p.position;
+        const fEnd = p.pathEnd ?? startPt;
+        const fdx = fEnd.x - fStart.x;
+        const fdz = fEnd.z - fStart.z;
+        const fLen = Math.hypot(fdx, fdz) || 0.01;
+        p.progress += p.speed * dt;
+        const clamped = Math.min(fLen, p.progress);
+        p.position.x = fStart.x + (fdx / fLen) * clamped;
+        p.position.z = fStart.z + (fdz / fLen) * clamped;
+        p.heading = Math.atan2(fdx, fdz);
+        if (p.progress >= fLen) {
+          p.state = 'waiting';
+          p.progress = 0;
+          p.checkTimer = 0;
+          p.heading = Math.atan2(tx, tz);
+        }
+        remaining.push(p);
+      } else if (p.state === 'waiting') {
         p.waitingTime += dt;
-        // Pedestrians only step onto crosswalk during WALK when all vehicle signals are RED
+        p.heading = Math.atan2(tx, tz);
+        // Pedestrians only step into curb-check when WALK is active, ALL vehicle signals are RED, and box is empty
         const allVehRed =
           getSignalForAxis(controller.phaseState, 'NS') === 'RED' &&
           getSignalForAxis(controller.phaseState, 'EW') === 'RED';
         const inBox = this.getInBoxVehicleCount(p.intersectionId);
         if (pedSig === 'WALK' && allVehRed && inBox === 0) {
+          p.state = 'checking_traffic';
+          p.checkTimer = 0.25;
+        }
+        remaining.push(p);
+      } else if (p.state === 'checking_traffic') {
+        p.waitingTime += dt;
+        const allVehRed =
+          getSignalForAxis(controller.phaseState, 'NS') === 'RED' &&
+          getSignalForAxis(controller.phaseState, 'EW') === 'RED';
+        const inBox = this.getInBoxVehicleCount(p.intersectionId);
+        if (pedSig !== 'WALK' || !allVehRed || inBox > 0) {
+          p.state = 'waiting';
+          p.checkTimer = 0;
+          remaining.push(p);
+          continue;
+        }
+        // Subtle head-scan orientation left-then-right before stepping onto zebra
+        const timer = Math.max(0, (p.checkTimer ?? 0.25) - dt);
+        p.checkTimer = timer;
+        const baseHeading = Math.atan2(tx, tz);
+        p.heading = baseHeading + Math.sin(timer * 18) * 0.45;
+        if (timer <= 0) {
           p.state = 'crossing';
           p.progress = 0;
+          p.heading = baseHeading;
         }
         remaining.push(p);
       } else if (p.state === 'crossing') {
-        // Walk briskly slightly during CLEAR so pedestrians reach curb promptly
-        const walkSpeed = pedSig === 'CLEAR' ? Math.max(p.speed, 1.75) : p.speed;
+        // Walk briskly during CLEAR so pedestrians reach the opposite curb safely
+        const walkSpeed = pedSig === 'CLEAR' ? Math.max(p.speed, 1.8) : p.speed;
         p.progress += walkSpeed * dt;
         const laneJitter = ((p.numericId % 3) - 1) * 0.45;
         const perpX = -tz;
@@ -1838,9 +2341,36 @@ export class TrafficNetworkEngine {
         p.heading = Math.atan2(tx, tz);
 
         if (p.progress >= cw.length) {
-          p.state = 'arrived';
           this.completedPedestrians += 1;
           this.cumulativePedWait += p.waitingTime;
+          // Transition onto the exit footpath heading safely away from the intersection
+          const outDirX = cw.side === 'E' ? 1 : cw.side === 'W' ? -1 : 0;
+          const outDirZ = cw.side === 'S' ? 1 : cw.side === 'N' ? -1 : 0;
+          const exitDist = 11.0 + (p.numericId % 5) * 1.4;
+          const eStart = { x: endPt.x, z: endPt.z };
+          const eEnd = { x: endPt.x + outDirX * exitDist, z: endPt.z + outDirZ * exitDist };
+          p.state = 'walking_exit';
+          p.progress = 0;
+          p.pathStart = eStart;
+          p.pathEnd = eEnd;
+          p.length = exitDist;
+          p.onFootpath = true;
+          p.heading = Math.atan2(outDirX, outDirZ);
+        }
+        remaining.push(p);
+      } else if (p.state === 'walking_exit') {
+        const eStart = p.pathStart ?? p.position;
+        const eEnd = p.pathEnd ?? p.position;
+        const edx = eEnd.x - eStart.x;
+        const edz = eEnd.z - eStart.z;
+        const eLen = Math.hypot(edx, edz) || 0.01;
+        p.progress += p.speed * dt;
+        const clamped = Math.min(eLen, p.progress);
+        p.position.x = eStart.x + (edx / eLen) * clamped;
+        p.position.z = eStart.z + (edz / eLen) * clamped;
+        p.heading = Math.atan2(edx, edz);
+        if (p.progress >= eLen) {
+          p.state = 'arrived';
         } else {
           remaining.push(p);
         }
@@ -1853,7 +2383,10 @@ export class TrafficNetworkEngine {
     const road = ROADS[v.roadId];
     if (!road.toIntersection || !road.toApproach) return null;
     const key = connectorKey(road.toIntersection, road.toApproach, v.currentLane, v.turnIntent);
-    return TURN_CONNECTORS[key] ?? null;
+    if (TURN_CONNECTORS[key]) return TURN_CONNECTORS[key];
+    // Defensive fallback: never leave a vehicle deadlocked at a stop line after a lane merge
+    const straightKey = connectorKey(road.toIntersection, road.toApproach, v.currentLane, 'straight');
+    return TURN_CONNECTORS[straightKey] ?? null;
   }
 
   /**
@@ -1890,7 +2423,8 @@ export class TrafficNetworkEngine {
       }
     }
 
-    // 2. Right-turn yield to opposing straight/left traffic inside box or right at stop line
+    // 2. Right-turn yield to opposing straight traffic inside box or imminent at stop line
+    //    (Never yield indefinitely to opposing right/left turners; Check #3 guarantees zero overlaps.)
     if (connector.turn === 'right') {
       const opposingApproach: CardinalDir =
         connector.fromApproach === 'N'
@@ -1904,15 +2438,20 @@ export class TrafficNetworkEngine {
         if (o.id === v.id) continue;
         if (o.connectorKey) {
           const oc = TURN_CONNECTORS[o.connectorKey];
-          if (oc.intersectionId === intId && oc.fromApproach === opposingApproach) {
+          if (
+            oc.intersectionId === intId &&
+            oc.fromApproach === opposingApproach &&
+            oc.turn === 'straight'
+          ) {
             return false;
           }
         } else if (
+          v.waitingTime < 35 &&
           ROADS[o.roadId].toIntersection === intId &&
           ROADS[o.roadId].toApproach === opposingApproach
         ) {
           const distToLine = ROADS[o.roadId].length - (o.progress + o.length * 0.5);
-          if (o.turnIntent === 'straight' && distToLine < 14.0 && o.speed > 0.8) {
+          if (o.turnIntent === 'straight' && distToLine < 7.5 && o.speed > 1.4) {
             return false;
           }
         }
@@ -2049,6 +2588,17 @@ export class TrafficNetworkEngine {
         v.progress = Math.max(0, overshoot);
         v.intersectionsCrossed += 1;
         v.routeIndex += 1;
+        if (v.type === 'Emergency' && this.emergencyDispatchedAt.has(v.id)) {
+          const startedAt = this.emergencyDispatchedAt.get(v.id)!;
+          const clearanceSec = Math.max(0.1, Number((this.simTimeSec - startedAt).toFixed(1)));
+          this.emergencyClearanceTimesSec.push(clearanceSec);
+          this.lastEmergencyClearanceTimeSec = clearanceSec;
+          this.emergencyDispatchedAt.delete(v.id);
+          this.pushEvent(
+            'emergency',
+            `${connector.intersectionId}: Emergency vehicle ${v.id} cleared intersection safely in ${clearanceSec.toFixed(1)}s. Adaptive control resumed.`,
+          );
+        }
         if (v.roadId === 'LINK_AB' || v.roadId === 'LINK_BA') {
           v.usedConnectingLink = true;
         }
@@ -2057,8 +2607,19 @@ export class TrafficNetworkEngine {
         const nextRoad = ROADS[v.roadId];
         if (nextRoad.toIntersection && nextRoad.toApproach) {
           const nextExit = v.route[v.routeIndex + 1];
+          const allowed = allowedTurnsForLane(v.currentLane);
           if (nextExit) {
-            v.turnIntent = this.inferTurnFromExit(nextRoad.toIntersection, nextRoad.toApproach, nextExit);
+            const inferred = this.inferTurnFromExit(nextRoad.toIntersection, nextRoad.toApproach, nextExit);
+            if (allowed.includes(inferred)) {
+              v.turnIntent = inferred;
+            } else {
+              // Post-merge safety: rewrite route to legal straight exit instead of deadlocking at stop line
+              v.turnIntent = 'straight';
+              const exitSide = resolveExitSide(nextRoad.toApproach, 'straight');
+              const legalExit = INTERSECTIONS[nextRoad.toIntersection].outgoing[exitSide];
+              v.route = [...v.route.slice(0, v.routeIndex + 1), legalExit];
+              v.destination = legalExit;
+            }
           } else {
             v.turnIntent = this.pickTurnIntent(v.currentLane, v.roadId);
           }
@@ -2147,6 +2708,9 @@ export class TrafficNetworkEngine {
         } else {
           roadGroups.delete(srcKey);
         }
+        if (dstList.length === 0) {
+          roadGroups.delete(dstKey);
+        }
       }
     }
 
@@ -2156,6 +2720,7 @@ export class TrafficNetworkEngine {
 
     for (const key of roadKeys) {
       const list = roadGroups.get(key)!;
+      if (list.length === 0) continue;
       list.sort((a, b) => b.progress - a.progress || a.numericId - b.numericId);
       const road = ROADS[list[0].roadId];
 
@@ -2388,14 +2953,56 @@ export class TrafficNetworkEngine {
       }
     }
 
+    const footpathViolations: string[] = [];
+    const midRoadCrossings: string[] = [];
+
+    // 4. Pedestrian footpath / zebra crossing discipline checks
+    const cwLookup = new Map<string, CrosswalkDef>();
+    for (const cw of CROSSWALKS) cwLookup.set(cw.id, cw);
+
+    for (const p of this.pedestrians) {
+      if (p.state === 'crossing') {
+        const cw = cwLookup.get(p.crosswalkId);
+        if (cw) {
+          const startPt = p.fromCorner === 0 ? cw.cornerA : cw.cornerB;
+          const endPt = p.toCorner === 0 ? cw.cornerA : cw.cornerB;
+          const dx = endPt.x - startPt.x;
+          const dz = endPt.z - startPt.z;
+          const len = Math.hypot(dx, dz) || 1;
+          // Perpendicular distance from crosswalk centerline
+          const perp = Math.abs((p.position.x - startPt.x) * (-dz / len) + (p.position.z - startPt.z) * (dx / len));
+          if (perp > 1.6) {
+            midRoadCrossings.push(`${p.id} drifted ${perp.toFixed(2)}m outside zebra ${p.crosswalkId}`);
+          }
+        }
+      } else if (p.state === 'walking_footpath' || p.state === 'walking_exit') {
+        const intDef = INTERSECTIONS[p.intersectionId];
+        const rx = Math.abs(p.position.x - intDef.cx);
+        const rz = Math.abs(p.position.z - intDef.cz);
+        // Inside the vehicle carriageway (less than 8.4m from axis centerline on either road strip)
+        if (rx < 8.4 && rz < 8.4) {
+          footpathViolations.push(`${p.id} stepped onto junction box during ${p.state}`);
+        }
+      } else if (p.state === 'walking_shoulder' && p.shoulderRoadId) {
+        const r = ROADS[p.shoulderRoadId];
+        if (r && !p.facingOncomingTraffic) {
+          footpathViolations.push(`${p.id} on road margin without facing oncoming traffic`);
+        }
+      }
+    }
+
     return {
       vehicleOverlaps,
       vehiclePedConflicts,
       signalPhaseConflicts,
+      footpathViolations,
+      midRoadCrossings,
       valid:
         vehicleOverlaps.length === 0 &&
         vehiclePedConflicts.length === 0 &&
-        signalPhaseConflicts.length === 0,
+        signalPhaseConflicts.length === 0 &&
+        footpathViolations.length === 0 &&
+        midRoadCrossings.length === 0,
     };
   }
 
@@ -2452,20 +3059,40 @@ export class TrafficNetworkEngine {
 
     let waitingPedestrians = 0;
     let crossingPedestrians = 0;
+    let walkingFootpathPedestrians = 0;
     const pedWaitingBySideByInt: Record<IntersectionId, Record<CardinalDir, number>> = {
       INT_A: { N: 0, S: 0, E: 0, W: 0 },
       INT_B: { N: 0, S: 0, E: 0, W: 0 },
     };
+    const pedWalkByInt: Record<IntersectionId, number> = { INT_A: 0, INT_B: 0 };
     const cwSideMap = new Map<string, CardinalDir>();
     for (const cw of CROSSWALKS) cwSideMap.set(cw.id, cw.side);
 
     for (const p of this.pedestrians) {
-      if (p.state === 'waiting') {
+      if (p.state === 'waiting' || p.state === 'checking_traffic') {
         waitingPedestrians += 1;
         const side = cwSideMap.get(p.crosswalkId);
         if (side) pedWaitingBySideByInt[p.intersectionId][side] += 1;
       } else if (p.state === 'crossing') {
         crossingPedestrians += 1;
+      } else if (
+        p.state === 'walking_footpath' ||
+        p.state === 'walking_exit' ||
+        p.state === 'walking_shoulder'
+      ) {
+        walkingFootpathPedestrians += 1;
+        pedWalkByInt[p.intersectionId] += 1;
+      }
+    }
+
+    let backlogVehicles = 0;
+    let backlogWait = 0;
+    for (const roadId of Object.keys(this.approachBacklogByRoad)) {
+      const bq = this.approachBacklogByRoad[roadId];
+      if (!bq || bq.length === 0) continue;
+      backlogVehicles += bq.length;
+      for (const item of bq) {
+        backlogWait += Math.max(0, this.simTimeSec - item.timeSec);
       }
     }
 
@@ -2485,8 +3112,10 @@ export class TrafficNetworkEngine {
     const totalWaitSample =
       this.cumulativeVehicleWait +
       this.vehicles.reduce((sum, v) => sum + v.waitingTime, 0) +
-      pendingEntryWait;
-    const totalVehSample = this.completedVehicles + this.vehicles.length + pendingEntryVehicles;
+      pendingEntryWait +
+      backlogWait;
+    const totalVehSample =
+      this.completedVehicles + this.vehicles.length + pendingEntryVehicles + backlogVehicles;
     const avgWaitSec = totalVehSample > 0 ? totalWaitSample / totalVehSample : 0;
 
     const totalPedWaitSample =
@@ -2497,28 +3126,114 @@ export class TrafficNetworkEngine {
     const throughputPerHour =
       this.simTimeSec >= 1 ? Math.round(this.completedVehicles * (3600 / this.simTimeSec)) : 0;
 
+    const avgQueueLength =
+      this.queueSampleCount > 0
+        ? Number((this.queueSampleSum / this.queueSampleCount).toFixed(1))
+        : queuedVehicles + pendingEntryVehicles + backlogVehicles;
+
+    const timing = sanitizeSignalConfig({
+      fixedNsGreenSec: this.config.nsGreenSec,
+      fixedEwGreenSec: this.config.ewGreenSec,
+      amberSec: this.config.amberSec,
+      allRedSec: this.config.allRedSec,
+      minPedWalkSec: this.config.minPedWalkSec,
+      pedClearSec: this.config.pedClearSec,
+      pedWalkSpeedMps: this.config.pedWalkSpeedMps ?? DEFAULT_SIGNAL_TIMING_CONFIG.pedWalkSpeedMps,
+      minGreenSec: this.config.minGreenSec,
+      maxGreenSec: this.config.maxGreenSec,
+      starvationThresholdSec: this.config.starvationThresholdSec,
+    });
+
     const buildIntSnap = (id: IntersectionId): IntersectionSignalSnapshot => {
       const def = INTERSECTIONS[id];
       const c = this.controllers[id];
+      const approachMetrics = this.computeApproachMetrics(id);
+      let maxPedWaitSec = 0;
+      for (const p of this.pedestrians) {
+        if (
+          p.intersectionId === id &&
+          (p.state === 'waiting' || p.state === 'checking_traffic') &&
+          p.waitingTime > maxPedWaitSec
+        ) {
+          maxPedWaitSec = p.waitingTime;
+        }
+      }
+      const emergencyInfo = this.emergencyPriorityPaused ? null : this.findApproachingEmergency(id);
+      const emergencyAxis = emergencyInfo?.axis ?? null;
+      const emergencyApproach =
+        emergencyInfo?.vehicle.connectorKey
+          ? TURN_CONNECTORS[emergencyInfo.vehicle.connectorKey].fromApproach
+          : emergencyInfo
+            ? ROADS[emergencyInfo.vehicle.roadId].toApproach
+            : null;
+      const emergencyIntent = emergencyInfo?.vehicle.turnIntent ?? null;
+
+      const waitingPed = this.getWaitingPedCount(id);
+      const crossingPed = this.getCrossingPedCount(id);
+      const signalInput = {
+        simTimeSec: this.simTimeSec,
+        approachMetrics,
+        waitingPedestrians: waitingPed,
+        maxPedWaitSec,
+        crossingPedestrians: crossingPed,
+        inBoxVehicles: this.getInBoxVehicleCount(id),
+        emergencyAxis,
+        pedRequestActive: this.pedRequestPending[id],
+      };
+      const scores = computeDemandScores(c, signalInput, timing);
+      const nextPhaseState = predictNextPhase(c, signalInput, timing, this.config.signalMode);
+      const nsQueuedWithBacklog = approachMetrics.N.queueLength + approachMetrics.S.queueLength;
+      const ewQueuedWithBacklog = approachMetrics.E.queueLength + approachMetrics.W.queueLength;
+
       return {
         id,
         name: def.name,
         phaseState: c.phaseState,
+        nextPhaseState,
         phaseElapsedSec: Number(c.phaseElapsed.toFixed(1)),
         phaseRemainingSec: Math.max(0, Number((c.phaseTargetDuration - c.phaseElapsed).toFixed(1))),
+        currentGreenTargetSec: Number(c.phaseTargetDuration.toFixed(1)),
         nsPhase: getSignalForAxis(c.phaseState, 'NS'),
         ewPhase: getSignalForAxis(c.phaseState, 'EW'),
         pedestrianSignal: getPedSignal(c.phaseState),
-        nsQueue: nsQueue[id],
-        ewQueue: ewQueue[id],
-        waitingPedestrians: this.getWaitingPedCount(id),
-        crossingPedestrians: this.getCrossingPedCount(id),
+        nsQueue: nsQueuedWithBacklog,
+        ewQueue: ewQueuedWithBacklog,
+        nsDemandScore: scores.NS.totalScore,
+        ewDemandScore: scores.EW.totalScore,
+        pedDemandScore: scores.PED.totalScore,
+        nsCalculatedGreenSec: scores.NS.calculatedGreenSec ?? timing.minGreenSec,
+        ewCalculatedGreenSec: scores.EW.calculatedGreenSec ?? timing.minGreenSec,
+        nsEstimatedClearable: scores.NS.estimatedClearableVeh ?? 0,
+        ewEstimatedClearable: scores.EW.estimatedClearableVeh ?? 0,
+        approachDemandScores: {
+          N: approachMetrics.N.demandScore ?? 0,
+          S: approachMetrics.S.demandScore ?? 0,
+          E: approachMetrics.E.demandScore ?? 0,
+          W: approachMetrics.W.demandScore ?? 0,
+        },
+        completedCycles: c.completedCycles,
+        greenTimeSecByAxis: {
+          NS: Number(c.greenTimeSecByAxis.NS.toFixed(1)),
+          EW: Number(c.greenTimeSecByAxis.EW.toFixed(1)),
+          PED: Number(c.greenTimeSecByAxis.PED.toFixed(1)),
+        },
+        greenTimeSecByApproach: {
+          N: Number(c.greenTimeSecByApproach.N.toFixed(1)),
+          S: Number(c.greenTimeSecByApproach.S.toFixed(1)),
+          E: Number(c.greenTimeSecByApproach.E.toFixed(1)),
+          W: Number(c.greenTimeSecByApproach.W.toFixed(1)),
+        },
+        waitingPedestrians: waitingPed,
+        crossingPedestrians: crossingPed,
+        walkingFootpathPedestrians: pedWalkByInt[id],
         pedWaitingBySide: { ...pedWaitingBySideByInt[id] },
         pedRequestActive: this.pedRequestPending[id],
-        emergencyPriorityAxis: this.getEmergencyAxisForIntersection(id),
+        emergencyPriorityAxis: emergencyAxis,
+        emergencyIntent,
+        emergencyApproach: emergencyApproach ?? null,
         inBoxVehicles: this.getInBoxVehicleCount(id),
         safetyHoldActive: c.safetyHoldActive,
-        approachMetrics: this.computeApproachMetrics(id),
+        approachMetrics,
         latestDecision: c.lastDecision,
         decisionLog: c.decisionLog.slice(0, 8),
       };
@@ -2527,7 +3242,19 @@ export class TrafficNetworkEngine {
     const safetyIssueCount =
       this.lastSafetyCheck.vehicleOverlaps.length +
       this.lastSafetyCheck.vehiclePedConflicts.length +
-      this.lastSafetyCheck.signalPhaseConflicts.length;
+      this.lastSafetyCheck.signalPhaseConflicts.length +
+      this.lastSafetyCheck.footpathViolations.length +
+      this.lastSafetyCheck.midRoadCrossings.length;
+
+    const avgEmergencyClearance =
+      this.emergencyClearanceTimesSec.length > 0
+        ? Number(
+            (
+              this.emergencyClearanceTimesSec.reduce((a, b) => a + b, 0) /
+              this.emergencyClearanceTimesSec.length
+            ).toFixed(1),
+          )
+        : this.lastEmergencyClearanceTimeSec;
 
     return {
       simTimeSec: Number(this.simTimeSec.toFixed(1)),
@@ -2536,9 +3263,11 @@ export class TrafficNetworkEngine {
       signalMode: this.config.signalMode,
       controllerLabel: this.strategy.label,
       runState: this.runState,
-      activeVehicles: this.vehicles.length,
-      queuedVehicles: queuedVehicles + pendingEntryVehicles,
-      pendingEntryVehicles,
+      activeVehicles: this.vehicles.length + backlogVehicles,
+      queuedVehicles: queuedVehicles + pendingEntryVehicles + backlogVehicles,
+      maxQueueLength: this.maxQueueLength,
+      avgQueueLength,
+      pendingEntryVehicles: pendingEntryVehicles + backlogVehicles,
       completedVehicles: this.completedVehicles,
       completedByType: { ...this.completedByType },
       throughputPerHour,
@@ -2548,13 +3277,20 @@ export class TrafficNetworkEngine {
       avgWaitSec: Number(avgWaitSec.toFixed(1)),
       waitingPedestrians,
       crossingPedestrians,
+      walkingFootpathPedestrians,
       completedPedestrians: this.completedPedestrians,
       totalPedWaitSec: Number(totalPedWaitSample.toFixed(1)),
       avgPedWaitSec: Number(avgPedWaitSec.toFixed(1)),
       phaseTransitionCount: this.phaseTransitionCount,
+      totalCompletedCycles:
+        this.controllers.INT_A.completedCycles + this.controllers.INT_B.completedCycles,
       activeEmergencyCount: countsByType.Emergency,
+      emergencyClearanceTimeSec: avgEmergencyClearance,
+      lastEmergencyClearanceTimeSec: this.lastEmergencyClearanceTimeSec,
+      completedEmergencyClearances: this.emergencyClearanceTimesSec.length,
       activeScenarioId: this.activeScenarioId,
       blockedLanes: this.getBlockedLanes(),
+      noFootpathRoads: Array.from(this.noFootpathRoads),
       eventLog: this.getEventLog(),
       countsByType,
       intersections: {

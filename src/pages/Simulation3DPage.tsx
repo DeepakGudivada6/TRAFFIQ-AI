@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Crosshair,
   Footprints,
   Gamepad2,
+  Lock,
   Moon,
   Pause,
   Play,
@@ -16,8 +19,10 @@ import {
   Sun,
   Sunrise,
   Sunset,
+  Unlock,
 } from 'lucide-react';
 import {
+  ORDERED_CAMERA_VIEWPOINTS,
   TrafficNetworkSceneController,
   type NetworkCameraPreset,
   type NetworkLightingMood,
@@ -102,7 +107,6 @@ interface VehicleRow {
 type DockTab = 'controls' | 'scenarios' | 'logic' | 'events' | 'data';
 
 export function Simulation3DPage({
-  defaultSpeedMultiplier = 1,
   renderQuality = 'standard',
   onChangeRenderQuality,
   onNotify,
@@ -141,7 +145,10 @@ export function Simulation3DPage({
     })),
   );
   const [seedInput, setSeedInput] = useState(String(sim.seed));
-  const [preset, setPreset] = useState<NetworkCameraPreset>('corridor');
+  const [preset, setPreset] = useState<NetworkCameraPreset>('main_junction');
+  const [freeCamera, setFreeCamera] = useState(false);
+  const [pedWalkSpeed, setPedWalkSpeed] = useState(1.35);
+  const [approachInputs, setApproachInputs] = useState({ N: 50, S: 3, E: 12, W: 8 });
   const [lighting, setLighting] = useState<NetworkLightingMood>('golden');
   const [localQuality, setLocalQuality] = useState<NetworkRenderQuality>(renderQuality);
   const [dockOpen, setDockOpen] = useState(true);
@@ -187,6 +194,9 @@ export function Simulation3DPage({
     );
     controller.setOnFreeFlyActivate(() => {
       setPreset('fly');
+    });
+    controller.setOnViewpointChange((nextPreset) => {
+      setPreset(nextPreset);
     });
     controllerRef.current = controller;
 
@@ -348,9 +358,92 @@ export function Simulation3DPage({
     controllerRef.current?.setCameraPreset(next);
   };
 
+  const handleStepViewpoint = (delta: 1 | -1) => {
+    controllerRef.current?.stepCameraViewpoint(delta);
+  };
+
+  const handleToggleFreeCamera = () => {
+    const next = !freeCamera;
+    setFreeCamera(next);
+    controllerRef.current?.setFreeCameraEnabled(next);
+    onNotify(
+      next
+        ? 'Free Camera enabled (drag to orbit, right-drag look, WASD/Arrows move).'
+        : 'Free Camera locked (use Left/Right arrows or buttons for preset viewpoints).',
+      'info',
+    );
+  };
+
   const handleResetCamera = () => {
-    setPreset('corridor');
+    setPreset('main_junction');
     controllerRef.current?.resetCamera();
+  };
+
+  const handleRunUnequalScenario = () => {
+    sim.setSignalMode('adaptive');
+    sim.runUnequalTrafficScenario(selectedInt);
+    setApproachInputs({ N: 50, S: 3, E: 12, W: 8 });
+    onNotify(
+      `Unequal Traffic Scenario started at ${selectedInt}: N=50, S=3, E=12, W=8 (dynamic green active).`,
+      'success',
+    );
+  };
+
+  const handleRunEmergencyScenario = () => {
+    sim.setSignalMode('adaptive');
+    const amb = sim.runEmergencyPriorityScenario(selectedInt);
+    setApproachInputs({ N: 35, S: 20, E: 15, W: 10 });
+    soundEngine.unlock();
+    onNotify(
+      amb
+        ? `Emergency Scenario started at ${selectedInt}: N=35, S=20, E=15, W=10 + Ambulance ${amb.id} approaching from East (straight).`
+        : `Emergency Scenario started at ${selectedInt}.`,
+      'success',
+    );
+  };
+
+  const handleApplyApproachCounts = () => {
+    sim.setApproachCounts(selectedInt, {
+      N: Math.max(0, Math.min(80, Number(approachInputs.N) || 0)),
+      S: Math.max(0, Math.min(80, Number(approachInputs.S) || 0)),
+      E: Math.max(0, Math.min(80, Number(approachInputs.E) || 0)),
+      W: Math.max(0, Math.min(80, Number(approachInputs.W) || 0)),
+    });
+    onNotify(
+      `Applied ${selectedInt} vehicle counts: N=${approachInputs.N}, S=${approachInputs.S}, E=${approachInputs.E}, W=${approachInputs.W}.`,
+      'success',
+    );
+  };
+
+  const handleQuickAddEmergency = (category: EmergencyCategory) => {
+    setEmergencyCategory(category);
+    const origin = category === 'Ambulance' ? 'B_E_IN' : category === 'Fire and Rescue' ? 'A_W_IN' : 'A_N_IN';
+    const unit = sim.dispatchEmergencyVehicle(origin, { category });
+    if (unit) {
+      soundEngine.unlock();
+      onNotify(`${category} ${unit.id} dispatched with priority request.`, 'success');
+    } else {
+      onNotify(`${category} queued: approach entry temporarily full.`, 'info');
+    }
+  };
+
+  const handlePedWalkSpeed = (val: number) => {
+    setPedWalkSpeed(val);
+    sim.updateConfig({ pedWalkSpeedMps: val });
+  };
+
+  const handleToggleNoFootpath = () => {
+    const roadId = 'A_N_IN';
+    const currentlyNoFootpath = metrics.noFootpathRoads.includes(roadId);
+    if (currentlyNoFootpath) {
+      sim.setRoadHasFootpath(roadId, true);
+      onNotify('Restored footpath along North approach (INT-A).', 'info');
+    } else {
+      sim.setRoadHasFootpath(roadId, false);
+      sim.engine.spawnShoulderPedestrian(roadId, 8);
+      sim.syncSnapshot();
+      onNotify('No-footpath test active on North approach: pedestrian walks on extreme right margin facing oncoming traffic.', 'info');
+    }
   };
 
   const handleSpeed = (val: number) => {
@@ -404,6 +497,12 @@ export function Simulation3DPage({
   const latestDec = activeInt.latestDecision;
   const blockedKeys = new Set(metrics.blockedLanes.map((b) => b.key));
   const activeScenarioDef = SIM_SCENARIO_PRESETS.find((s) => s.id === metrics.activeScenarioId);
+  const currentViewIdx = Math.max(
+    0,
+    ORDERED_CAMERA_VIEWPOINTS.findIndex((v) => v.id === preset),
+  );
+  const currentViewLabel = ORDERED_CAMERA_VIEWPOINTS[currentViewIdx]?.label ?? 'Main Junction';
+  const isNoFootpathNorth = metrics.noFootpathRoads.includes('A_N_IN');
 
   const filteredEvents =
     eventFilter === 'all'
@@ -533,46 +632,138 @@ export function Simulation3DPage({
               t={metrics.simTimeSec.toFixed(1)}s
             </span>
             <span aria-hidden="true">·</span>
-            <span>Seed {metrics.seed}</span>
-            <span aria-hidden="true">·</span>
-            <span>Queue {metrics.queuedVehicles}</span>
-            <span aria-hidden="true">·</span>
-            <span>Cap {metrics.activeVehicles}/{Math.round(118 * density)}</span>
+            <span>Queue {metrics.queuedVehicles} (max {metrics.maxQueueLength})</span>
             <span aria-hidden="true">·</span>
             <span>Avg wait {metrics.avgWaitSec}s</span>
             <span aria-hidden="true">·</span>
-            <span>Flow {metrics.throughputPerHour} veh/hr</span>
+            <span>Flow {metrics.throughputPerHour}/hr</span>
             <span aria-hidden="true">·</span>
-            <span>Phase chg {metrics.phaseTransitionCount}</span>
+            <span>Cycles {metrics.totalCompletedCycles}</span>
             <span aria-hidden="true">·</span>
             <span>Done {metrics.completedVehicles}</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-teal-700 font-medium">
+              Next {activeInt.nextPhaseState.replace(/_/g, ' ')}
+            </span>
+            {metrics.lastEmergencyClearanceTimeSec !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-rose-700 font-medium">
+                  Emg clr {metrics.lastEmergencyClearanceTimeSec}s
+                </span>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Quick Controller Switcher (top-right, solid white) */}
-        <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 p-1 shadow-sm">
-          <button
-            type="button"
-            onClick={() => handleSignalMode('fixed')}
-            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              signalMode === 'fixed'
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
+        {/* Right Top Controls: Camera Viewpoint Switcher + Signal Mode */}
+        <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white/95 p-1 shadow-sm">
+            <button
+              type="button"
+              onClick={() => handleSignalMode('fixed')}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                signalMode === 'fixed'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              Fixed-Time
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSignalMode('adaptive')}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                signalMode === 'adaptive'
+                  ? 'bg-teal-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              Adaptive
+            </button>
+            <span className="mx-0.5 h-4 w-px bg-slate-200" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={handleToggleFreeCamera}
+              aria-pressed={freeCamera}
+              title="Toggle unrestricted mouse orbit & WASD free-fly camera"
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                freeCamera
+                  ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              {freeCamera ? (
+                <Unlock className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <Lock className="h-3 w-3" aria-hidden="true" />
+              )}
+              <span>Free Cam</span>
+            </button>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white/95 px-1.5 py-1 shadow-sm"
+            role="group"
+            aria-label="Camera viewpoint navigation"
           >
-            Fixed-Time
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSignalMode('adaptive')}
-            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              signalMode === 'adaptive'
-                ? 'bg-teal-600 text-white'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            Adaptive
-          </button>
+            <button
+              type="button"
+              onClick={() => handleStepViewpoint(-1)}
+              aria-label="Previous camera viewpoint"
+              className="inline-flex h-6 w-6 items-center justify-center rounded border border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 cursor-pointer"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <span className="min-w-[148px] px-1.5 text-center font-mono text-[11px] font-semibold uppercase tracking-wide text-slate-800">
+              {currentViewLabel} ({currentViewIdx + 1}/{ORDERED_CAMERA_VIEWPOINTS.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => handleStepViewpoint(1)}
+              aria-label="Next camera viewpoint"
+              className="inline-flex h-6 w-6 items-center justify-center rounded border border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 cursor-pointer"
+            >
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <span className="mx-0.5 hidden h-4 w-px bg-slate-200 sm:inline-block" aria-hidden="true" />
+            <div className="hidden items-center gap-1 sm:flex">
+              <button
+                type="button"
+                onClick={() => handlePreset('main_junction')}
+                className={`rounded px-2 py-0.5 text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
+                  preset === 'main_junction' ? 'bg-teal-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Main
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePreset('topdown')}
+                className={`rounded px-2 py-0.5 text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
+                  preset === 'topdown' ? 'bg-teal-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Top
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePreset('wide_view')}
+                className={`rounded px-2 py-0.5 text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
+                  preset === 'wide_view' ? 'bg-teal-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Wide
+              </button>
+              <button
+                type="button"
+                onClick={handleResetCamera}
+                className="rounded px-2 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -599,10 +790,14 @@ export function Simulation3DPage({
 
           <span
             className="hidden items-center gap-1.5 rounded-md border border-slate-200 bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-slate-600 shadow-sm md:inline-flex"
-            title="Roblox Studio-style free-fly camera controls"
+            title="Camera navigation controls"
           >
             <Gamepad2 className="h-3.5 w-3.5 text-teal-600" aria-hidden="true" />
-            <span>WASD Move · RMB Look · Q/E Up/Down · Shift Fast · R Reset</span>
+            <span>
+              {freeCamera
+                ? 'WASD Move · RMB Look · Q/E Up/Down · Shift Fast · R Reset'
+                : '← / → Switch Views · R Reset View · Toggle Free Cam to orbit'}
+            </span>
           </span>
 
           {dockOpen && (
@@ -692,39 +887,26 @@ export function Simulation3DPage({
               </div>
 
               <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-[#EEF3F8] p-0.5">
-                {(
-                  [
-                    ['corridor', 'Corridor'],
-                    ['fly', 'Free Fly'],
-                    ['junction_a', 'INT-A'],
-                    ['junction_b', 'INT-B'],
-                    ['link', 'Link'],
-                    ['crosswalk', 'Crosswalk'],
-                    ['topdown', 'Top'],
-                    ['cinematic', 'Aerial'],
-                    ['driver', 'Driver'],
-                    ['follow', 'Follow'],
-                  ] as const
-                ).map(([id, label]) => (
+                {ORDERED_CAMERA_VIEWPOINTS.map((vp) => (
                   <button
-                    key={id}
+                    key={vp.id}
                     type="button"
-                    onClick={() => handlePreset(id)}
-                    className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      preset === id
+                    onClick={() => handlePreset(vp.id)}
+                    className={`rounded-md px-2 py-1 text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      preset === vp.id
                         ? 'bg-white text-teal-800 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {label}
+                    {vp.label}
                   </button>
                 ))}
                 <button
                   type="button"
                   onClick={handleResetCamera}
-                  title="Reset camera to full corridor view"
+                  title="Reset camera to Main Junction"
                   aria-label="Reset camera view"
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-slate-500 transition-colors hover:bg-white hover:text-teal-700 cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold text-slate-500 transition-colors hover:bg-white hover:text-teal-700 cursor-pointer whitespace-nowrap"
                 >
                   <Crosshair className="h-3 w-3" aria-hidden="true" />
                   <span className="hidden sm:inline">Reset</span>
@@ -782,8 +964,8 @@ export function Simulation3DPage({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-x-5 gap-y-2 border-t border-slate-100 pt-2.5 lg:grid-cols-6">
-              <label className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-slate-600">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-slate-100 pt-2.5 lg:grid-cols-7">
+              <label className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-600">
                 <span>Speed</span>
                 <input
                   type="range"
@@ -792,14 +974,14 @@ export function Simulation3DPage({
                   step={0.25}
                   value={speed}
                   onChange={(e) => handleSpeed(Number(e.target.value))}
-                  className="w-16 accent-teal-600"
+                  className="w-14 accent-teal-600"
                 />
                 <span className="w-8 text-right font-mono font-semibold tabular-nums text-slate-900">
                   {speed.toFixed(1)}x
                 </span>
               </label>
 
-              <label className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-slate-600">
+              <label className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-600">
                 <span>Density</span>
                 <input
                   type="range"
@@ -808,14 +990,14 @@ export function Simulation3DPage({
                   step={0.1}
                   value={density}
                   onChange={(e) => handleDensity(Number(e.target.value))}
-                  className="w-16 accent-teal-600"
+                  className="w-14 accent-teal-600"
                 />
                 <span className="w-9 text-right font-mono font-semibold tabular-nums text-slate-900">
                   {Math.round(density * 100)}%
                 </span>
               </label>
 
-              <label className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-slate-600">
+              <label className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-600">
                 <span>Veh/m</span>
                 <input
                   type="range"
@@ -824,14 +1006,14 @@ export function Simulation3DPage({
                   step={1}
                   value={vehRate}
                   onChange={(e) => handleVehRate(Number(e.target.value))}
-                  className="w-16 accent-blue-600"
+                  className="w-14 accent-blue-600"
                 />
                 <span className="w-6 text-right font-mono font-semibold tabular-nums text-slate-900">
                   {vehRate}
                 </span>
               </label>
 
-              <label className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-slate-600">
+              <label className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-600">
                 <span>Ped/m</span>
                 <input
                   type="range"
@@ -840,14 +1022,30 @@ export function Simulation3DPage({
                   step={1}
                   value={pedRate}
                   onChange={(e) => handlePedRate(Number(e.target.value))}
-                  className="w-16 accent-amber-600"
+                  className="w-14 accent-amber-600"
                 />
                 <span className="w-6 text-right font-mono font-semibold tabular-nums text-slate-900">
                   {pedRate}
                 </span>
               </label>
 
-              <label className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-slate-600">
+              <label className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-600">
+                <span>Walk</span>
+                <input
+                  type="range"
+                  min={0.9}
+                  max={2.0}
+                  step={0.05}
+                  value={pedWalkSpeed}
+                  onChange={(e) => handlePedWalkSpeed(Number(e.target.value))}
+                  className="w-14 accent-emerald-600"
+                />
+                <span className="w-10 text-right font-mono font-semibold tabular-nums text-slate-900">
+                  {pedWalkSpeed.toFixed(1)}m/s
+                </span>
+              </label>
+
+              <label className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-600">
                 <span>Min G</span>
                 <input
                   type="range"
@@ -856,23 +1054,23 @@ export function Simulation3DPage({
                   step={1}
                   value={minGreen}
                   onChange={(e) => handleMinGreen(Number(e.target.value))}
-                  className="w-14 accent-teal-600"
+                  className="w-12 accent-teal-600"
                 />
                 <span className="w-6 text-right font-mono font-semibold tabular-nums text-slate-900">
                   {minGreen}s
                 </span>
               </label>
 
-              <label className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-slate-600">
+              <label className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-600">
                 <span>Max G</span>
                 <input
                   type="range"
                   min={16}
-                  max={40}
+                  max={48}
                   step={2}
                   value={maxGreen}
                   onChange={(e) => handleMaxGreen(Number(e.target.value))}
-                  className="w-14 accent-teal-600"
+                  className="w-12 accent-teal-600"
                 />
                 <span className="w-6 text-right font-mono font-semibold tabular-nums text-slate-900">
                   {maxGreen}s
@@ -884,15 +1082,65 @@ export function Simulation3DPage({
 
         {/* TAB 2: SCENARIOS, LANE MANAGEMENT, PEDESTRIANS & EMERGENCY */}
         {dockOpen && dockTab === 'scenarios' && (
-          <div className="pointer-events-auto flex w-full max-w-[1080px] flex-col gap-3 rounded-xl border border-slate-200 bg-white/98 p-3.5 text-xs shadow-xl">
+          <div className="pointer-events-auto flex w-full max-w-[1080px] flex-col gap-2.5 rounded-xl border border-slate-200 bg-white/98 p-3.5 text-xs shadow-xl">
+            {/* Core Adaptive & Emergency Test Scenario Launchers + Manual Approach Counts */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200/80 bg-teal-50/50 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleRunUnequalScenario}
+                  className="rounded-lg bg-teal-600 px-3 py-1.5 text-[11px] font-bold tracking-wide text-white hover:bg-teal-700 cursor-pointer whitespace-nowrap"
+                >
+                  RUN UNEQUAL TRAFFIC SCENARIO
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRunEmergencyScenario}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-bold tracking-wide text-white hover:bg-rose-700 cursor-pointer whitespace-nowrap"
+                >
+                  <Siren className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>RUN EMERGENCY PRIORITY SCENARIO</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                <span className="font-semibold text-slate-600">{selectedInt} Counts:</span>
+                {(['N', 'S', 'E', 'W'] as const).map((dir) => (
+                  <label key={dir} className="inline-flex items-center gap-1 font-mono font-semibold text-slate-700">
+                    <span>{dir}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={80}
+                      value={approachInputs[dir]}
+                      onChange={(e) =>
+                        setApproachInputs((prev) => ({
+                          ...prev,
+                          [dir]: Math.max(0, Math.min(80, Number(e.target.value) || 0)),
+                        }))
+                      }
+                      className="w-11 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-center font-mono text-[11px] text-slate-900"
+                      aria-label={`${dir} approach vehicle count`}
+                    />
+                  </label>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleApplyApproachCounts}
+                  className="rounded-md border border-slate-300 bg-white px-2 py-1 font-semibold text-slate-800 hover:border-teal-500 hover:text-teal-800 cursor-pointer whitespace-nowrap"
+                >
+                  Apply
+                </button>
+              </div>
+            </div>
+
             {/* Row 1: 6 Scenario Presets */}
             <div>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  Scenario Presets (6 verified)
+                  Scenario Presets
                 </span>
                 <span className="text-[11px] text-slate-500">
-                  Live capacity: <strong className="font-mono text-slate-800">{metrics.activeVehicles}/{Math.round(118 * density)}</strong> · Mode: <strong className="text-slate-800">{signalMode === 'adaptive' ? 'Adaptive' : 'Fixed-Time'}</strong> · Safety: <strong className={metrics.safetyOk ? 'text-emerald-700' : 'text-rose-700'}>{metrics.safetyOk ? 'OK' : `${metrics.safetyIssueCount} issues`}</strong>
+                  Active: <strong className="font-mono text-slate-800">{metrics.activeVehicles}</strong> · Mode: <strong className="text-slate-800">{signalMode === 'adaptive' ? 'Adaptive' : 'Fixed-Time'}</strong> · Safety: <strong className={metrics.safetyOk ? 'text-emerald-700' : 'text-rose-700'}>{metrics.safetyOk ? 'OK' : `${metrics.safetyIssueCount} issues`}</strong>
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
@@ -904,7 +1152,7 @@ export function Simulation3DPage({
                       type="button"
                       onClick={() => handleScenarioPreset(sc.id)}
                       title={sc.description}
-                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                      className={`rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
                         isActive
                           ? 'border-teal-500 bg-teal-50 text-teal-900 shadow-2xs'
                           : 'border-slate-200 bg-[#F7F9FC] text-slate-700 hover:border-teal-300 hover:bg-slate-50'
@@ -923,11 +1171,6 @@ export function Simulation3DPage({
                   );
                 })}
               </div>
-              {activeScenarioDef && (
-                <p className="mt-1.5 rounded-md border border-slate-100 bg-[#F7F9FC] px-2.5 py-1 text-[10px] text-slate-600">
-                  <strong className="text-slate-800">{activeScenarioDef.label}:</strong> {activeScenarioDef.description}
-                </p>
-              )}
             </div>
 
             {/* Row 2: Lane Management | Pedestrian Request | Emergency Dispatch */}
@@ -1007,6 +1250,17 @@ export function Simulation3DPage({
                     <span className="font-semibold text-slate-800">B:</span> N:{intB.pedWaitingBySide.N} S:{intB.pedWaitingBySide.S} E:{intB.pedWaitingBySide.E} W:{intB.pedWaitingBySide.W}
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleToggleNoFootpath}
+                  className={`mt-1.5 w-full rounded-md border px-2 py-1 text-[10px] font-semibold cursor-pointer ${
+                    isNoFootpathNorth
+                      ? 'border-amber-400 bg-amber-50 text-amber-900'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {isNoFootpathNorth ? 'Restore North Footpath' : 'Test No-Footpath Margin'}
+                </button>
               </div>
 
               {/* Emergency Dispatch */}
@@ -1025,33 +1279,34 @@ export function Simulation3DPage({
                     </button>
                   )}
                 </div>
-                <div className="mb-1.5 grid grid-cols-3 gap-0.5 rounded-md border border-slate-200 bg-[#EEF3F8] p-0.5">
-                  {(
-                    [
-                      ['Ambulance', 'Ambulance'],
-                      ['Police', 'Police'],
-                      ['Fire and Rescue', 'Fire'],
-                    ] as const
-                  ).map(([val, short]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setEmergencyCategory(val)}
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
-                        emergencyCategory === val
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {short}
-                    </button>
-                  ))}
+                <div className="mb-1.5 grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleQuickAddEmergency('Ambulance')}
+                    className="rounded-md border border-rose-200 bg-rose-50 px-1.5 py-1 text-[10px] font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+                  >
+                    + Ambulance
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickAddEmergency('Fire and Rescue')}
+                    className="rounded-md border border-orange-200 bg-orange-50 px-1.5 py-1 text-[10px] font-semibold text-orange-800 hover:bg-orange-100 cursor-pointer whitespace-nowrap"
+                  >
+                    + Fire
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickAddEmergency('Police')}
+                    className="rounded-md border border-blue-200 bg-blue-50 px-1.5 py-1 text-[10px] font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer whitespace-nowrap"
+                  >
+                    + Police
+                  </button>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() => handleDispatchEmergency('A_W_IN', 'West→East A→B')}
-                    className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-[10px] font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-1 text-[10px] font-semibold text-rose-800 hover:bg-rose-50 cursor-pointer whitespace-nowrap"
                   >
                     <Siren className="h-3 w-3" aria-hidden="true" />
                     <span>W→E (A→B)</span>
@@ -1059,7 +1314,7 @@ export function Simulation3DPage({
                   <button
                     type="button"
                     onClick={() => handleDispatchEmergency('B_E_IN', 'East→West B→A')}
-                    className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-[10px] font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-1 text-[10px] font-semibold text-rose-800 hover:bg-rose-50 cursor-pointer whitespace-nowrap"
                   >
                     <Siren className="h-3 w-3" aria-hidden="true" />
                     <span>E→W (B→A)</span>
@@ -1067,7 +1322,7 @@ export function Simulation3DPage({
                   <button
                     type="button"
                     onClick={() => handleDispatchEmergency('A_N_IN', 'North→South A')}
-                    className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-[10px] font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-1 text-[10px] font-semibold text-rose-800 hover:bg-rose-50 cursor-pointer whitespace-nowrap"
                   >
                     <Siren className="h-3 w-3" aria-hidden="true" />
                     <span>N→S INT-A</span>
@@ -1075,7 +1330,7 @@ export function Simulation3DPage({
                   <button
                     type="button"
                     onClick={() => handleDispatchEmergency('B_N_IN', 'North→South B')}
-                    className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-[10px] font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-1 text-[10px] font-semibold text-rose-800 hover:bg-rose-50 cursor-pointer whitespace-nowrap"
                   >
                     <Siren className="h-3 w-3" aria-hidden="true" />
                     <span>N→S INT-B</span>
@@ -1087,6 +1342,10 @@ export function Simulation3DPage({
                     : 'Fixed-Time ignores priority (for fair baseline contrast).'}
                 </p>
               </div>
+            </div>
+
+            <div className="rounded-md border border-slate-200 bg-[#F7F9FC] px-2.5 py-1.5 text-[10px] text-slate-600">
+              <strong className="text-slate-800">Pedestrian Safety Rules:</strong> Use footpaths · Cross only at zebra crossings · Follow WALK signals · Avoid phones/headphones while crossing · Look both ways · No footpath: walk on extreme right margin facing oncoming traffic.
             </div>
           </div>
         )}
@@ -1139,22 +1398,25 @@ export function Simulation3DPage({
             <div className="rounded-lg border border-teal-200/80 bg-teal-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-800">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-teal-900">
-                  {latestDec
-                    ? `Phase: ${latestDec.selectedPhase} (${latestDec.durationSec}s) · t=${latestDec.simTimeSec}s`
-                    : `Phase: ${activeInt.phaseState} (awaiting next evaluation)`}
+                  {activeInt.phaseState} ({activeInt.phaseRemainingSec.toFixed(1)}s / {activeInt.currentGreenTargetSec.toFixed(1)}s) → Next: {activeInt.nextPhaseState}
                 </span>
-                {latestDec && (
-                  <span className="font-mono text-[10px] text-teal-800">
-                    {latestDec.constraintsApplied.slice(0, 4).join(' · ')}
-                  </span>
-                )}
+                <span className="font-mono text-[10px] text-teal-800">
+                  NS score {activeInt.nsDemandScore} ({activeInt.nsCalculatedGreenSec}s, ~{activeInt.nsEstimatedClearable} veh) · EW score {activeInt.ewDemandScore} ({activeInt.ewCalculatedGreenSec}s, ~{activeInt.ewEstimatedClearable} veh) · Cycles {activeInt.completedCycles}
+                </span>
               </div>
-              <p className="mt-1">
-                {activeInt.safetyHoldActive
-                  ? 'Safety hold active: keeping ALL RED until crossing pedestrians and vehicles clear the intersection box.'
-                  : latestDec?.reason ??
-                    'Initial fixed startup window running. Controller will evaluate live queues, waiting times, arrival rates, and pedestrian demand after minimum green.'}
-              </p>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-700">
+                <span>
+                  {activeInt.safetyHoldActive
+                    ? 'Safety hold active: ALL RED until crossing pedestrians and vehicles clear.'
+                    : activeInt.emergencyPriorityAxis
+                      ? `Emergency priority active on ${activeInt.emergencyApproach ?? activeInt.emergencyPriorityAxis} (${activeInt.emergencyIntent ?? 'straight'}) — safe clearance enforced.`
+                      : latestDec?.reason ??
+                        'Live weighted demand continuously evaluated from queue, PCU mix, wait time, arrival rate, and pedestrians.'}
+                </span>
+                <span className="font-mono font-semibold text-slate-600">
+                  Green alloc — N:{activeInt.greenTimeSecByApproach.N}s S:{activeInt.greenTimeSecByApproach.S}s E:{activeInt.greenTimeSecByApproach.E}s W:{activeInt.greenTimeSecByApproach.W}s
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -1164,10 +1426,11 @@ export function Simulation3DPage({
                     <tr>
                       <th className="px-2 py-1 font-semibold">App</th>
                       <th className="px-2 py-1 font-semibold">Sig</th>
+                      <th className="px-2 py-1 font-semibold">Veh</th>
                       <th className="px-2 py-1 font-semibold">Queue</th>
+                      <th className="px-2 py-1 font-semibold">PCU</th>
                       <th className="px-2 py-1 font-semibold">Wait</th>
-                      <th className="px-2 py-1 font-semibold">Arr/m</th>
-                      <th className="px-2 py-1 font-semibold">Dens</th>
+                      <th className="px-2 py-1 font-semibold">Score</th>
                       <th className="px-2 py-1 font-semibold">PedW</th>
                     </tr>
                   </thead>
@@ -1180,10 +1443,11 @@ export function Simulation3DPage({
                           <td className={`px-2 py-1 font-semibold ${signalColorClass(ap.currentPhase)}`}>
                             {ap.currentPhase[0]}
                           </td>
+                          <td className="px-2 py-1">{ap.totalVehicles}</td>
                           <td className="px-2 py-1">{ap.queueLength}</td>
+                          <td className="px-2 py-1">{ap.pcuEquivalent ?? ap.queueLength}</td>
                           <td className="px-2 py-1">{ap.avgWaitSec}s</td>
-                          <td className="px-2 py-1">{ap.arrivalRatePerMin}</td>
-                          <td className="px-2 py-1">{Math.round(ap.density * 100)}%</td>
+                          <td className="px-2 py-1 font-semibold text-teal-800">{activeInt.approachDemandScores[dir]}</td>
                           <td className="px-2 py-1">{ap.pedestrianWaiting}</td>
                         </tr>
                       );

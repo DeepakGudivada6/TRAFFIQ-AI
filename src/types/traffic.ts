@@ -258,7 +258,10 @@ export interface AppSettings {
   sirensEnabled?: boolean;
   musicEnabled?: boolean;
   musicVolume?: number;
+  musicTheme?: MusicThemeId;
 }
+
+export type MusicThemeId = 'horizon' | 'night_pulse' | 'calm_focus';
 
 export interface AdminOperator {
   id: string;

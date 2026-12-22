@@ -79,6 +79,13 @@ export interface TrafficSimulationContextValue {
   ) => SimVehicleEntity | null;
   setEmergencyPriorityPaused: (paused: boolean) => void;
   endEmergencyVehicle: (vehicleId?: string) => number;
+  setApproachCounts: (
+    intersectionId: IntersectionId,
+    counts: Record<CardinalDir, number>,
+  ) => void;
+  runUnequalTrafficScenario: (intersectionId?: IntersectionId) => void;
+  runEmergencyPriorityScenario: (intersectionId?: IntersectionId) => SimVehicleEntity | null;
+  setRoadHasFootpath: (roadId: string, hasFootpath: boolean) => void;
   pushSnapshot: (nextMetrics: TrafficMetricsSnapshot, nextVehicles: SimVehicleEntity[]) => void;
   syncSnapshot: () => void;
   // Shared analytics & reports store
@@ -339,6 +346,9 @@ export function TrafficSimulationProvider({
   const blockLane = useCallback(
     (roadId: string, lane: LaneIndex, reason?: string) => {
       const ok = engine.blockLane(roadId, lane, reason);
+      if (ok) {
+        soundEngine.play('laneBlockAlert', { gainScale: 0.9 });
+      }
       syncSnapshot();
       return ok;
     },
@@ -374,6 +384,7 @@ export function TrafficSimulationProvider({
       opts?: { category?: EmergencyCategory; route?: string[]; label?: string },
     ) => {
       const unit = engine.dispatchEmergencyVehicle(originRoadId, opts);
+      soundEngine.play('emergencyDispatch', { gainScale: 0.95 });
       syncSnapshot();
       return unit;
     },
@@ -393,6 +404,44 @@ export function TrafficSimulationProvider({
       const removed = engine.endEmergencyVehicle(vehicleId);
       syncSnapshot();
       return removed;
+    },
+    [engine, syncSnapshot],
+  );
+
+  const setApproachCounts = useCallback(
+    (intersectionId: IntersectionId, counts: Record<CardinalDir, number>) => {
+      engine.setApproachCounts(intersectionId, counts);
+      syncSnapshot();
+    },
+    [engine, syncSnapshot],
+  );
+
+  const runUnequalTrafficScenario = useCallback(
+    (intersectionId: IntersectionId = 'INT_A') => {
+      engine.runUnequalTrafficScenario(intersectionId);
+      engine.start();
+      setVolumeLevelState('custom');
+      syncSnapshot();
+    },
+    [engine, syncSnapshot],
+  );
+
+  const runEmergencyPriorityScenario = useCallback(
+    (intersectionId: IntersectionId = 'INT_A') => {
+      const amb = engine.runEmergencyPriorityScenario(intersectionId);
+      engine.start();
+      soundEngine.play('emergencyDispatch', { gainScale: 0.95 });
+      setVolumeLevelState('custom');
+      syncSnapshot();
+      return amb;
+    },
+    [engine, syncSnapshot],
+  );
+
+  const setRoadHasFootpath = useCallback(
+    (roadId: string, hasFootpath: boolean) => {
+      engine.setRoadHasFootpath(roadId, hasFootpath);
+      syncSnapshot();
     },
     [engine, syncSnapshot],
   );
@@ -488,6 +537,10 @@ export function TrafficSimulationProvider({
         dispatchEmergencyVehicle,
         setEmergencyPriorityPaused,
         endEmergencyVehicle,
+        setApproachCounts,
+        runUnequalTrafficScenario,
+        runEmergencyPriorityScenario,
+        setRoadHasFootpath,
         pushSnapshot,
         syncSnapshot,
         sessions,

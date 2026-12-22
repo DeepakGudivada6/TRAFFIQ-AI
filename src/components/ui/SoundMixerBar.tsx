@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { Music, Siren, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { useSound } from '../../context/SoundContext';
+import { MUSIC_THEMES, MUSIC_THEME_ORDER } from '../../utils/musicEngine';
 
 interface SoundMixerBarProps {
   variant?: 'header' | 'dock';
@@ -177,35 +178,52 @@ export function SoundMixerBar({
       )}
 
       {showMusicToggle && (
-        <button
-          type="button"
-          data-sound="none"
-          onClick={() => sound.setMusicEnabled(!sound.musicEnabled)}
-          aria-label={
-            sound.musicSuppressed
-              ? 'Background music paused inside 3D Simulation'
-              : sound.musicEnabled && sound.enabled
-                ? 'Mute background music'
-                : 'Enable background music'
-          }
-          aria-pressed={sound.musicEnabled && sound.enabled && !sound.musicSuppressed}
-          title={
-            sound.musicSuppressed
-              ? 'Ambient music automatically stops during 3D Simulation'
-              : sound.musicEnabled && sound.enabled
-                ? `Ambient music: ${Math.round(sound.musicVolume * 100)}% (click to mute)`
-                : 'Ambient music: Off (click to enable)'
-          }
-          className={`inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors cursor-pointer shrink-0 ${
-            sound.musicSuppressed
-              ? 'border-slate-100 bg-slate-50 text-slate-300'
-              : sound.musicEnabled && sound.enabled
-                ? 'border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100'
-                : 'border-slate-200 bg-slate-50 text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <Music className="h-3 w-3" aria-hidden="true" />
-        </button>
+        <div className="inline-flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            data-sound="none"
+            onClick={() => sound.setMusicEnabled(!sound.musicEnabled)}
+            aria-label={
+              sound.musicSuppressed
+                ? 'Background music paused inside 3D Simulation'
+                : sound.musicEnabled && sound.enabled
+                  ? 'Mute background music'
+                  : 'Enable background music'
+            }
+            aria-pressed={sound.musicEnabled && sound.enabled && !sound.musicSuppressed}
+            title={
+              sound.musicSuppressed
+                ? 'Ambient music automatically stops during 3D Simulation'
+                : sound.musicEnabled && sound.enabled
+                  ? `Ambient music (${MUSIC_THEMES[sound.musicTheme].label}): ${Math.round(sound.musicVolume * 100)}% (click to mute)`
+                  : 'Ambient music: Off (click to enable)'
+            }
+            className={`inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors cursor-pointer shrink-0 ${
+              sound.musicSuppressed
+                ? 'border-slate-100 bg-slate-50 text-slate-300'
+                : sound.musicEnabled && sound.enabled
+                  ? 'border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100'
+                  : 'border-slate-200 bg-slate-50 text-slate-400 hover:text-slate-600'
+            }`}
+          >
+            <Music className="h-3 w-3" aria-hidden="true" />
+          </button>
+          {sound.musicEnabled && sound.enabled && !sound.musicSuppressed && (
+            <button
+              type="button"
+              data-sound="select"
+              onClick={() => {
+                const idx = MUSIC_THEME_ORDER.indexOf(sound.musicTheme);
+                const next = MUSIC_THEME_ORDER[(idx + 1) % MUSIC_THEME_ORDER.length];
+                sound.setMusicTheme(next);
+              }}
+              title={`Music mood: ${MUSIC_THEMES[sound.musicTheme].label} — ${MUSIC_THEMES[sound.musicTheme].description} (click to switch)`}
+              className="hidden rounded-md border border-blue-200 bg-blue-50/70 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer whitespace-nowrap xl:inline-flex"
+            >
+              {MUSIC_THEMES[sound.musicTheme].label}
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

@@ -898,40 +898,113 @@ export function buildVehicleMesh(
   body.receiveShadow = true;
   group.add(body);
 
+  // Side wing mirrors for realistic silhouette
+  const mirrorL = new THREE.Mesh(boxGeo(0.22, 0.16, 0.12), SHARED_MATERIALS.mattePlastic);
+  mirrorL.position.set(-bodyW * 0.5 - 0.1, isPolice ? 1.56 : 1.72, frontZ - (isPolice ? 1.25 : 0.92));
+  const mirrorR = mirrorL.clone();
+  mirrorR.position.x = -mirrorL.position.x;
+  group.add(mirrorL, mirrorR);
+
+  // Front & rear dark bumpers + chrome grille
+  const frontBumper = new THREE.Mesh(boxGeo(bodyW + 0.08, 0.22, 0.22), SHARED_MATERIALS.mattePlastic);
+  frontBumper.position.set(0, 0.52, frontZ + 0.04);
+  const rearBumper = new THREE.Mesh(boxGeo(bodyW + 0.08, 0.22, 0.2), SHARED_MATERIALS.mattePlastic);
+  rearBumper.position.set(0, 0.52, rearZ - 0.04);
+  const grille = new THREE.Mesh(boxGeo(bodyW * 0.52, 0.28, 0.06), SHARED_MATERIALS.mattePlastic);
+  grille.position.set(0, 0.86, frontZ + 0.02);
+  group.add(frontBumper, rearBumper, grille);
+
   if (isPolice) {
+    // Sculpted Police Interceptor SUV cabin with tinted wrap, roof rails & bullbar
+    const hoodCap = new THREE.Mesh(boxGeo(bodyW * 0.94, 0.12, 1.15), SHARED_MATERIALS.policeNavy);
+    hoodCap.position.set(0, bodyTopY + 0.02, frontZ - 0.62);
+    hoodCap.rotation.x = 0.08;
     const roof = new THREE.Mesh(
-      boxGeo(bodyW * 0.88, 0.58, 2.25),
+      boxGeo(bodyW * 0.88, 0.56, 2.38),
       SHARED_MATERIALS.ambulanceWhite,
     );
-    roof.position.set(0, bodyTopY + 0.21, -0.18);
+    roof.position.set(0, bodyTopY + 0.21, -0.24);
     roof.castShadow = true;
-    group.add(roof);
-
     const glassWrap = new THREE.Mesh(
-      boxGeo(bodyW * 0.9, 0.44, 2.06),
+      boxGeo(bodyW * 0.91, 0.42, 2.18),
       SHARED_MATERIALS.glass,
     );
-    glassWrap.position.set(0, bodyTopY + 0.2, -0.18);
-    group.add(glassWrap);
-
-    const bullbar = new THREE.Mesh(boxGeo(1.18, 0.42, 0.14), SHARED_MATERIALS.mattePlastic);
-    bullbar.position.set(0, 0.72, frontZ + 0.1);
-    group.add(bullbar);
-  } else {
+    glassWrap.position.set(0, bodyTopY + 0.2, -0.24);
+    const rackL = new THREE.Mesh(boxGeo(0.06, 0.07, 1.7), SHARED_MATERIALS.chrome);
+    rackL.position.set(-bodyW * 0.34, roofTopY + 0.05, -0.58);
+    const rackR = rackL.clone();
+    rackR.position.x = -rackL.position.x;
+    const bullbar = new THREE.Mesh(boxGeo(1.22, 0.44, 0.16), SHARED_MATERIALS.mattePlastic);
+    bullbar.position.set(0, 0.76, frontZ + 0.14);
+    const sideBadgeL = new THREE.Mesh(boxGeo(0.04, 0.26, 0.52), SHARED_MATERIALS.policeGold);
+    sideBadgeL.position.set(-bodyW * 0.5 - 0.02, 1.05, -0.15);
+    const sideBadgeR = sideBadgeL.clone();
+    sideBadgeR.position.x = -sideBadgeL.position.x;
+    group.add(hoodCap, roof, glassWrap, rackL, rackR, bullbar, sideBadgeL, sideBadgeR);
+  } else if (isFire) {
+    // Detailed Fire Engine cab, ribbed side shutters, top water tank & chrome roof ladder
     const windshield = new THREE.Mesh(
-      boxGeo(bodyW * 0.88, 0.66, 0.1),
+      boxGeo(bodyW * 0.88, 0.68, 0.1),
       SHARED_MATERIALS.glass,
     );
     windshield.position.set(0, bodyTopY - 0.56, frontZ + 0.03);
-    group.add(windshield);
-  }
+    const cabDivider = new THREE.Mesh(boxGeo(0.06, 0.68, 0.12), SHARED_MATERIALS.mattePlastic);
+    cabDivider.position.set(0, bodyTopY - 0.56, frontZ + 0.03);
+    const ladder = new THREE.Mesh(boxGeo(0.76, 0.14, 4.15), SHARED_MATERIALS.chrome);
+    ladder.position.set(0, roofTopY + 0.11, -0.45);
+    const waterMonitor = new THREE.Mesh(boxGeo(0.28, 0.32, 0.28), SHARED_MATERIALS.chrome);
+    waterMonitor.position.set(0, roofTopY + 0.16, 1.35);
+    const hoseRoll = new THREE.Mesh(boxGeo(bodyW + 0.04, 0.66, 1.85), SHARED_MATERIALS.chrome);
+    hoseRoll.position.set(0, 1.24, -0.95);
+    const shutterL = new THREE.Mesh(boxGeo(0.05, 1.15, 1.35), SHARED_MATERIALS.chrome);
+    shutterL.position.set(-bodyW * 0.5 - 0.02, 1.35, -0.82);
+    const shutterR = shutterL.clone();
+    shutterR.position.x = -shutterL.position.x;
+    const frontShutterL = new THREE.Mesh(boxGeo(0.05, 1.0, 0.92), SHARED_MATERIALS.chrome);
+    frontShutterL.position.set(-bodyW * 0.5 - 0.02, 1.28, 0.52);
+    const frontShutterR = frontShutterL.clone();
+    frontShutterR.position.x = -frontShutterL.position.x;
+    const rearDeck = new THREE.Mesh(boxGeo(bodyW + 0.06, 0.14, 0.42), SHARED_MATERIALS.chrome);
+    rearDeck.position.set(0, 0.6, rearZ - 0.16);
+    group.add(
+      windshield,
+      cabDivider,
+      ladder,
+      waterMonitor,
+      hoseRoll,
+      shutterL,
+      shutterR,
+      frontShutterL,
+      frontShutterR,
+      rearDeck,
+    );
+  } else {
+    // Detailed Ambulance van: sloped nose, windshield, roof AC pod, side & rear medical crosses
+    const windshield = new THREE.Mesh(
+      boxGeo(bodyW * 0.88, 0.64, 0.1),
+      SHARED_MATERIALS.glass,
+    );
+    windshield.position.set(0, bodyTopY - 0.54, frontZ + 0.02);
+    windshield.rotation.x = -0.18;
+    const acPod = new THREE.Mesh(boxGeo(0.95, 0.22, 1.12), SHARED_MATERIALS.ambulanceWhite);
+    acPod.position.set(0, roofTopY + 0.11, -1.15);
+    const rearSeam = new THREE.Mesh(boxGeo(0.04, bodyH * 0.72, 0.05), SHARED_MATERIALS.mattePlastic);
+    rearSeam.position.set(0, 1.34, rearZ - 0.02);
+    const rearWinL = new THREE.Mesh(boxGeo(0.56, 0.48, 0.05), SHARED_MATERIALS.glass);
+    rearWinL.position.set(-0.46, 1.72, rearZ - 0.02);
+    const rearWinR = rearWinL.clone();
+    rearWinR.position.x = 0.46;
 
-  if (isFire) {
-    const ladder = new THREE.Mesh(boxGeo(0.76, 0.14, 4.1), SHARED_MATERIALS.chrome);
-    ladder.position.set(0, roofTopY + 0.1, -0.45);
-    const hoseRoll = new THREE.Mesh(boxGeo(bodyW + 0.04, 0.62, 1.8), SHARED_MATERIALS.chrome);
-    hoseRoll.position.set(0, 1.25, -0.95);
-    group.add(ladder, hoseRoll);
+    // Crisp red medical cross emblems on both sides
+    for (const side of [-1, 1]) {
+      const cx = side * (bodyW * 0.5 + 0.025);
+      const crossV = new THREE.Mesh(boxGeo(0.03, 0.58, 0.18), SHARED_MATERIALS.ambulanceRed);
+      crossV.position.set(cx, 1.62, -0.82);
+      const crossH = new THREE.Mesh(boxGeo(0.03, 0.18, 0.58), SHARED_MATERIALS.ambulanceRed);
+      crossH.position.set(cx, 1.62, -0.82);
+      group.add(crossV, crossH);
+    }
+    group.add(windshield, acPod, rearSeam, rearWinL, rearWinR);
   }
 
   const stripe = new THREE.Mesh(

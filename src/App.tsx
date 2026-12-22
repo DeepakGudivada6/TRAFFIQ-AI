@@ -76,6 +76,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   sirensEnabled: true,
   musicEnabled: true,
   musicVolume: 0.45,
+  musicTheme: 'horizon',
 };
 
 function loadSettings(): AppSettings {
@@ -727,6 +728,10 @@ export default function App() {
     setSettings((prev) => ({ ...prev, musicVolume: next }));
   }, []);
 
+  const handleMusicThemeChange = useCallback((next: AppSettings['musicTheme']) => {
+    setSettings((prev) => ({ ...prev, musicTheme: next }));
+  }, []);
+
   return (
     <SoundProvider
       enabled={settings.soundEnabled !== false}
@@ -739,6 +744,8 @@ export default function App() {
       onChangeMusicEnabled={handleMusicEnabledChange}
       musicVolume={settings.musicVolume ?? 0.45}
       onChangeMusicVolume={handleMusicVolumeChange}
+      musicTheme={settings.musicTheme ?? 'horizon'}
+      onChangeMusicTheme={handleMusicThemeChange}
     >
       <TrafficSimulationProvider defaultSpeedMultiplier={settings.simulationSpeedMultiplier}>
         <AppShell settings={settings} onSettingsChange={setSettings} />
