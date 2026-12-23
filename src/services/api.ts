@@ -16,10 +16,14 @@ import type { AnalyticsRunConfig, StoredSimulationSession } from '../types/analy
 
 async function safeJson<T>(url: string, init?: RequestInit, fallback?: () => T): Promise<T> {
   try {
+    const headers: Record<string, string> = {};
+    if (init?.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
     const res = await fetch(url, {
       ...init,
       headers: {
-        'Content-Type': 'application/json',
+        ...headers,
         ...(init?.headers ?? {}),
       },
     });
@@ -61,7 +65,7 @@ export async function updateCamera(
   id: string,
   patch: Partial<Pick<CameraFeed, 'status' | 'signalMode' | 'signalPhase'>>,
 ): Promise<CameraFeed> {
-  const data = await safeJson<{ camera: CameraFeed }>(`/api/cameras/${id}`, {
+  const data = await safeJson<{ camera: CameraFeed }>(`/api/cameras/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(patch),
   });
@@ -291,7 +295,7 @@ export interface AiBriefingPayload {
 export async function fetchAiStatus(): Promise<AiStatusResponse> {
   return safeJson<AiStatusResponse>('/api/ai/status', undefined, () => ({
     configured: false,
-    model: 'gemini-helium',
+    model: 'gemini-2.5-flash',
     capabilities: [
       'Executive Traffic Command Briefing',
       'Adaptive Signal Timing Recommendations',
@@ -321,7 +325,7 @@ export async function generateAiBriefing(
   return {
     briefing: data.briefing,
     generatedAt: data.generatedAt ?? new Date().toISOString(),
-    model: data.model ?? 'gemini-helium',
+    model: data.model ?? 'gemini-2.5-flash',
   };
 }
 
@@ -346,7 +350,7 @@ export async function askAiAdvisor(
   return {
     answer: data.answer,
     generatedAt: data.generatedAt ?? new Date().toISOString(),
-    model: data.model ?? 'gemini-helium',
+    model: data.model ?? 'gemini-2.5-flash',
   };
 }
 

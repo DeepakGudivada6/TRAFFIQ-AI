@@ -1023,7 +1023,11 @@ async function startServer() {
   });
 
   app.get('/api/reports/export', (req, res) => {
-    const type = typeof req.query.type === 'string' ? req.query.type : 'overview';
+    const rawType = typeof req.query.type === 'string' ? req.query.type : 'overview';
+    const type =
+      rawType === 'violations' || rawType === 'analytics' || rawType === 'overview'
+        ? rawType
+        : 'overview';
     const format = typeof req.query.format === 'string' ? req.query.format : 'csv';
 
     if (format === 'json') {
@@ -1601,7 +1605,7 @@ async function startServer() {
       form.append('conf', String(clampParam(req.query.conf, 0.35, 0.1, 0.95)));
       form.append('stop_line_y', String(clampParam(req.query.stopLineY, 0.62, 0.15, 0.85)));
       form.append('signal_state', req.query.signalState === 'GREEN' || req.query.signalState === 'AMBER' ? req.query.signalState : 'RED');
-      form.append('expected_dir', req.query.expectedDir === 'up' ? 'up' : 'down');
+      form.append('expected_direction', req.query.expectedDir === 'up' ? 'up' : 'down');
       form.append('camera_id', typeof req.query.cameraId === 'string' ? req.query.cameraId.slice(0, 32) : 'DEMO-CAM-01');
       form.append('sample_fps', String(clampParam(req.query.sampleFps, 3, 0.5, 10)));
       form.append('max_frames', String(Math.round(clampParam(req.query.maxFrames, 150, 10, 450))));
@@ -1647,6 +1651,9 @@ async function startServer() {
     const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir));
+      app.get('/api/*', (_req, res) => {
+        res.status(404).json({ error: 'API endpoint not found.' });
+      });
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distDir, 'index.html'));
       });

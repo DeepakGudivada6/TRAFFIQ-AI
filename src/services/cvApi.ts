@@ -175,7 +175,15 @@ export async function fetchCvJobStatus(jobId: string): Promise<CvJobStatus> {
 
 export async function fetchCvJobResult(jobId: string): Promise<CvAnalysisResult> {
   const res = await fetch(`/api/cv/jobs/${encodeURIComponent(jobId)}/result`);
-  const data = (await res.json()) as CvAnalysisResult & { error?: string; detail?: string };
+  const data = (await res.json().catch(() => ({}))) as CvAnalysisResult & {
+    error?: string;
+    detail?: string;
+    status?: string;
+    stage?: string;
+  };
+  if (res.status === 202) {
+    throw new Error(data.stage || `Analysis job is still ${data.status || 'processing'}.`);
+  }
   if (!res.ok) {
     throw new Error(data.error || data.detail || `HTTP ${res.status}`);
   }

@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import type { Express, Request, Response } from 'express';
 
-const GEMINI_MODEL = 'gemini-helium';
+const GEMINI_MODEL = (process.env.GEMINI_MODEL ?? '').trim() || 'gemini-2.5-flash';
 
 function getApiKey(): string {
   return (process.env.GEMINI_API_KEY ?? '').trim();
@@ -10,10 +10,7 @@ function getApiKey(): string {
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = getApiKey();
   if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  return new GoogleGenAI({ apiKey });
 }
 
 function formatGeminiError(err: unknown): { status: number; message: string } {
@@ -22,20 +19,20 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
     return {
       status: 403,
       message:
-        'Your attached API key could not access the Gemini service. Please verify it in Settings > Secrets.',
+        'Your GEMINI_API_KEY could not access the Gemini service. Please verify it in your environment configuration.',
     };
   }
   if (/RESOURCE_EXHAUSTED|\b429\b/i.test(raw)) {
     return {
       status: 429,
       message:
-        'Rate limit or quota reached for the current API key. Try again shortly or check quota in Settings > Secrets.',
+        'Rate limit or quota reached for the current API key. Try again shortly or check your API quota.',
     };
   }
   if (/NOT_FOUND|\b404\b/i.test(raw)) {
     return {
       status: 404,
-      message: `Configured model (${GEMINI_MODEL}) was not found for this endpoint.`,
+      message: `Configured model (${GEMINI_MODEL}) was not found for this endpoint. Set GEMINI_MODEL to an available model.`,
     };
   }
   return {
@@ -50,11 +47,22 @@ function sanitizeText(value: unknown, maxLen: number): string {
 }
 
 function sanitizeContext(raw: unknown): Record<string, unknown> {
-  if (!raw || typeof raw !== 'object') return {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const src = raw as Record<string, unknown>;
-  const safeStr = JSON.stringify(src).slice(0, 8000);
   try {
-    return JSON.parse(safeStr) as Record<string, unknown>;
+    const serialized = JSON.stringify(src);
+    if (serialized.length <= 8000) {
+      return JSON.parse(serialized) as Record<string, unknown>;
+    }
+    const trimmed: Record<string, unknown> = {};
+    let used = 2;
+    for (const [k, v] of Object.entries(src)) {
+      const entry = JSON.stringify({ [k]: v });
+      if (used + entry.length > 8000) continue;
+      trimmed[k] = v;
+      used += entry.length;
+    }
+    return trimmed;
   } catch {
     return {};
   }
@@ -162,7 +170,18 @@ export function registerGeminiRoutes(
         return;
       }
 
-      const briefing = JSON.parse(rawJson) as AiBriefingPayload;
+      const parsed = JSON.parse(rawJson) as Partial<AiBriefingPayload>;
+      const briefing: AiBriefingPayload = {
+        headline: typeof parsed.headline === 'string' ? parsed.headline : 'Traffic Briefing Ready',
+        congestionAssessment:
+          typeof parsed.congestionAssessment === 'string' ? parsed.congestionAssessment : '',
+        topActions: Array.isArray(parsed.topActions)
+          ? parsed.topActions.filter((item): item is string => typeof item === 'string').slice(0, 3)
+          : [],
+        emergencyReadiness:
+          typeof parsed.emergencyReadiness === 'string' ? parsed.emergencyReadiness : '',
+        expectedImpact: typeof parsed.expectedImpact === 'string' ? parsed.expectedImpact : '',
+      };
       res.json({
         configured: true,
         model: GEMINI_MODEL,

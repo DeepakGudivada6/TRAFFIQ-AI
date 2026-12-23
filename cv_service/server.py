@@ -13,6 +13,7 @@ Production / Docker:
 from __future__ import annotations
 
 import csv
+import hmac
 import io
 import json
 import logging
@@ -70,7 +71,7 @@ def _escape_csv_cell(val: Any) -> str:
 def _require_api_key(x_cv_api_key: str | None = Header(default=None, alias="X-CV-API-Key")) -> None:
     if not CV_API_KEY:
         return
-    if not x_cv_api_key or x_cv_api_key != CV_API_KEY:
+    if not x_cv_api_key or not hmac.compare_digest(x_cv_api_key, CV_API_KEY):
         raise HTTPException(status_code=401, detail="Unauthorized: valid X-CV-API-Key header required.")
 
 
