@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, List, Optional
 logger = logging.getLogger("traffiq.jobs")
 
 SAFE_JOB_ID_RE = re.compile(r"^[a-f0-9]{12,32}$")
-SAFE_PLATE_FILE_RE = re.compile(r"^plate_[0-9]{4,}\.jpg$")
+SAFE_PLATE_FILE_RE = re.compile(r"^plate_[0-9]{4}\.jpg$")
 
 DEFAULT_RETENTION_SECONDS = int(os.environ.get("CV_JOB_RETENTION_SECONDS", "3600"))
 DEFAULT_MAX_STORED_JOBS = int(os.environ.get("CV_MAX_STORED_JOBS", "12"))

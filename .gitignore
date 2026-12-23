@@ -7,8 +7,7 @@ coverage/
 .env*
 !.env.example
 cv_service/.venv/
-**/__pycache__/
-**/*.pyc
+cv_service/__pycache__/
 cv_service/models/*.pt
 cv_service/models/*.part
-data/analytics_sessions.json
+

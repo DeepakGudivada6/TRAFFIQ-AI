@@ -109,30 +109,29 @@ def resolve_model_path(explicit_path: Optional[str] = None) -> Tuple[Optional[Pa
         candidate = "yolo11n.pt"
 
     p = Path(candidate)
-    safe_name = p.name
-    if not safe_name.endswith(".pt"):
-        return None, safe_name
-
-    allowed_dirs = [MODELS_DIR.resolve(), BASE_DIR.resolve()]
-    search_paths: List[Path] = [
-        MODELS_DIR / safe_name,
-        BASE_DIR / safe_name,
-    ]
-    for info in OFFICIAL_MODELS_INFO:
-        search_paths.append(MODELS_DIR / info["filename"])
-        search_paths.append(BASE_DIR / info["filename"])
+    search_paths: List[Path] = []
+    if p.is_absolute():
+        search_paths.append(p)
+    else:
+        search_paths.extend(
+            [
+                MODELS_DIR / p.name,
+                BASE_DIR / p.name,
+                Path.cwd() / p,
+            ]
+        )
+        for info in OFFICIAL_MODELS_INFO:
+            search_paths.append(MODELS_DIR / info["filename"])
+            search_paths.append(BASE_DIR / info["filename"])
 
     for sp in search_paths:
         try:
-            resolved = sp.resolve()
-            if not any(d in resolved.parents for d in allowed_dirs):
-                continue
-            if resolved.is_file() and resolved.stat().st_size > 100_000:
-                return resolved, resolved.name
+            if sp.is_file() and sp.stat().st_size > 100_000:
+                return sp.resolve(), sp.name
         except OSError:
             continue
 
-    return None, safe_name
+    return None, p.name
 
 
 def get_runtime_status(
@@ -433,7 +432,6 @@ class LocalYoloDetector:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._run_lock = threading.Lock()
         self._model = None
         self._loaded_path: Optional[Path] = None
         self._device: str = "cpu"
@@ -496,42 +494,6 @@ class LocalYoloDetector:
             return exc.status
 
     def analyze_video(
-        self,
-        video_path: Path,
-        original_filename: str,
-        conf_threshold: float = 0.30,
-        line_y_ratio: float = 0.62,
-        sample_fps: float = 3.0,
-        max_frames: int = 180,
-        max_preview_frames: int = 24,
-        explicit_model: Optional[str] = None,
-        enable_plates: bool = True,
-        output_video_path: Optional[Path] = None,
-        plates_dir: Optional[Path] = None,
-        job_id: Optional[str] = None,
-        progress_callback: Optional[Callable[..., None]] = None,
-        cancel_event: Optional[threading.Event] = None,
-    ) -> Dict[str, Any]:
-        """Run full real video analysis pipeline (serialized across shared model/tracker)."""
-        with self._run_lock:
-            return self._analyze_video_unlocked(
-                video_path=video_path,
-                original_filename=original_filename,
-                conf_threshold=conf_threshold,
-                line_y_ratio=line_y_ratio,
-                sample_fps=sample_fps,
-                max_frames=max_frames,
-                max_preview_frames=max_preview_frames,
-                explicit_model=explicit_model,
-                enable_plates=enable_plates,
-                output_video_path=output_video_path,
-                plates_dir=plates_dir,
-                job_id=job_id,
-                progress_callback=progress_callback,
-                cancel_event=cancel_event,
-            )
-
-    def _analyze_video_unlocked(
         self,
         video_path: Path,
         original_filename: str,
@@ -1040,7 +1002,7 @@ class LocalYoloDetector:
                     "arrivalEvents": arrival_timestamps[:200],
                 },
                 "previewFrames": preview_frames,
-                "frames": frame_results,
+                "frames": frame_results[:180],
             }
         finally:
             if writer is not None:

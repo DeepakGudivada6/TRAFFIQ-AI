@@ -21,7 +21,7 @@ export const INITIAL_CAMERAS: CameraFeed[] = [
     corridor: 'NH-16 Urban Spine',
     status: 'Active',
     densityPercent: 68,
-    congestion: 'Heavy',
+    congestion: 'Moderate',
     avgWaitSec: 34,
     vehicleCountHour: 1840,
     signalPhase: 'GREEN',

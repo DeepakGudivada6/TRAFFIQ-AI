@@ -505,15 +505,11 @@ function AppShell({
   };
 
   const handleResetAll = async () => {
-    try {
-      await resetDemoData();
-      await loadAll();
-      await sim.refreshAnalytics();
-      sim.reset();
-      notify('All simulated demo data, stored sessions, and engine state restored.', 'success');
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Unable to reset backend data right now.');
-    }
+    await resetDemoData();
+    await loadAll();
+    await sim.refreshAnalytics();
+    sim.reset();
+    notify('All simulated demo data, stored sessions, and engine state restored.', 'success');
   };
 
   const renderPage = () => {

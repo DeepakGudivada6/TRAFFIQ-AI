@@ -452,7 +452,7 @@ class PlateRecognitionPipeline:
                 )
                 cfg = "--oem 3 --psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
                 data = pytesseract.image_to_data(
-                    gray, config=cfg, output_type=pytesseract.Output.DICT, timeout=10
+                    gray, config=cfg, output_type=pytesseract.Output.DICT
                 )
                 words: List[str] = []
                 confs: List[float] = []

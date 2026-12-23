@@ -151,9 +151,9 @@ export function AiTrafficBriefing({
         <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-900">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" aria-hidden="true" />
           <div>
-            <span className="font-semibold">Ready for your Gemini API key.</span> Once{' '}
-            <strong>GEMINI_API_KEY</strong> is set in your environment, this advisor automatically
-            unlocks live executive briefings, signal timing diagnostics, and operator Q&amp;A.
+            <span className="font-semibold">Ready for your Gemini API key.</span> Once attached in{' '}
+            <strong>Settings &gt; Secrets</strong>, this advisor automatically unlocks live
+            executive briefings, signal timing diagnostics, and operator Q&amp;A.
           </div>
         </div>
       )}
@@ -172,7 +172,7 @@ export function AiTrafficBriefing({
             <div>
               <div className="font-semibold text-teal-800">Priority actions</div>
               <ul className="mt-1 space-y-1 text-slate-700">
-                {(Array.isArray(briefing.topActions) ? briefing.topActions : []).slice(0, 3).map((act, i) => (
+                {briefing.topActions.slice(0, 3).map((act, i) => (
                   <li key={i} className="flex items-start gap-1.5">
                     <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-600" aria-hidden="true" />
                     <span>{act}</span>
@@ -203,7 +203,7 @@ export function AiTrafficBriefing({
           placeholder={
             configured
               ? 'Ask about congestion, signal timing, or emergency corridors...'
-              : 'Set GEMINI_API_KEY in your environment to ask live questions...'
+              : 'Attach your API key in Settings > Secrets to ask live questions...'
           }
           className="min-w-[220px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none disabled:bg-slate-50"
         />

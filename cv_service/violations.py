@@ -286,11 +286,7 @@ def analyze_video_violations(
                 if signal_state == "RED" and tid is not None:
                     prev_cy = prev_cy_by_track.get(tid)
                     if prev_cy is not None:
-                        crossed = (
-                            (prev_cy < stop_line_y <= cy)
-                            if expected_direction == "down"
-                            else (prev_cy > stop_line_y >= cy)
-                        )
+                        crossed = (prev_cy < stop_line_y <= cy) or (prev_cy > stop_line_y >= cy)
                         if crossed:
                             push_event(
                                 v,
@@ -355,14 +351,8 @@ def analyze_video_violations(
                             if h_boxes is not None and len(h_boxes) > 0:
                                 names = h_res[0].names or {}
                                 for h_cls, h_conf in zip(h_boxes.cls.cpu().tolist(), h_boxes.conf.cpu().tolist()):
-                                    label_str = str(names.get(int(h_cls), "")).lower().replace("-", " ").replace("_", " ")
-                                    tokens = set(label_str.split())
-                                    is_no_helmet = (
-                                        ("no" in tokens and "helmet" in tokens)
-                                        or ("without" in tokens and "helmet" in tokens)
-                                        or "nohelmet" in tokens
-                                    )
-                                    if is_no_helmet:
+                                    label_str = str(names.get(int(h_cls), "")).lower()
+                                    if "no" in label_str and "helmet" in label_str or "without" in label_str:
                                         push_event(
                                             v,
                                             "Missing Helmet",
