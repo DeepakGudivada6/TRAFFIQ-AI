@@ -15,7 +15,6 @@ import {
   RotateCcw,
   Route,
   Scale,
-  ScanEye,
   Settings,
   ShieldAlert,
   Siren,
@@ -23,7 +22,6 @@ import {
   X,
 } from 'lucide-react';
 import type { NavPageId } from '../../types/traffic';
-import { SYNTHETIC_NOTICE } from '../../data/demoData';
 import { useTrafficSimulation } from '../../context/TrafficSimulationContext';
 import { SoundMixerBar } from '../ui/SoundMixerBar';
 
@@ -39,7 +37,6 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'monitoring', label: 'Live Traffic Monitoring', section: 'Control', icon: Camera },
   { id: 'simulation', label: '3D Traffic Simulation', section: 'Control', icon: Box },
   { id: 'comparison', label: 'Signal Comparison', section: 'Control', icon: Scale },
-  { id: 'detection', label: 'AI Vehicle Detection', section: 'Control', icon: ScanEye },
   { id: 'violations', label: 'Traffic Violations', section: 'Enforcement', icon: ShieldAlert },
   { id: 'challan', label: 'Challan Demonstration', section: 'Enforcement', icon: Receipt },
   { id: 'emergency', label: 'Emergency Response', section: 'Enforcement', icon: Siren },
@@ -58,6 +55,8 @@ interface ControlShellProps {
   onReplayIntro: () => void;
   showNoticeBanner: boolean;
   simClockLabel: string;
+  backendConnected?: boolean;
+  dataMode?: 'LIVE' | 'DEMO';
   children: ReactNode;
 }
 
@@ -71,6 +70,8 @@ export function ControlShell({
   onReplayIntro,
   showNoticeBanner,
   simClockLabel,
+  backendConnected = true,
+  dataMode = 'LIVE',
   children,
 }: ControlShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -115,15 +116,15 @@ export function ControlShell({
       </div>
 
       {/* Navigation groups */}
-      <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-3 py-4">
+      <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-3 py-5">
         {SECTIONS.map((section) => {
           const items = NAV_ITEMS.filter((i) => i.section === section);
           return (
-            <div key={section} className="mb-5 last:mb-0">
-              <div className="mb-1.5 px-3 text-[11px] font-semibold text-slate-400">
+            <div key={section} className="mb-6 last:mb-0">
+              <div className="mb-2 px-3 text-[11px] font-semibold tracking-wide text-slate-400">
                 {section}
               </div>
-              <ul className="space-y-0.5">
+              <ul className="space-y-1">
                 {items.map((item) => {
                   const Icon = item.icon;
                   const active = activePage === item.id;
@@ -165,11 +166,17 @@ export function ControlShell({
         })}
       </nav>
 
-      {/* Bottom demo reference block */}
+      {/* Bottom system info block */}
       <div className="border-t border-slate-200/80 bg-gradient-to-b from-slate-50/70 to-slate-100/70 p-4 text-xs text-slate-600">
-        <div className="font-display font-bold text-slate-900">Demo Control Mode</div>
+        <div className="font-display font-bold text-slate-900">
+          {!backendConnected
+            ? 'Live Backend Not Connected'
+            : dataMode === 'DEMO'
+              ? 'Demo Control Mode'
+              : 'Live Data Mode'}
+        </div>
         <div className="mt-1 text-[11px] leading-relaxed text-slate-500">
-          Andhra Pradesh smart-city synthetic dataset · IGNITE 2026 PS-10
+          Not connected to external CCTV, Vahan, or Parivahan databases.
         </div>
         <button
           type="button"
@@ -264,7 +271,17 @@ export function ControlShell({
 
           <div className="flex items-center gap-3 shrink-0">
             <div className="hidden items-center gap-2 text-xs text-slate-500 md:flex">
-              <span className="font-medium text-teal-700">Demo mode</span>
+              {!backendConnected ? (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 whitespace-nowrap">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+                  Live Backend Not Connected
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-teal-200 bg-teal-50/80 px-2 py-0.5 text-[11px] font-semibold text-teal-800 whitespace-nowrap">
+                  <span className="h-1.5 w-1.5 rounded-full bg-teal-500" aria-hidden="true" />
+                  {dataMode === 'DEMO' ? 'Demo Mode' : 'Live Mode · Awaiting Feeds'}
+                </span>
+              )}
               <span aria-hidden="true" className="text-slate-300">·</span>
               <span className="font-mono tabular-nums text-slate-700">{simClockLabel} IST</span>
             </div>
@@ -372,10 +389,14 @@ export function ControlShell({
           </div>
         </div>
 
-        {/* Honest synthetic data notice */}
+        {/* Honest connectivity disclosure */}
         {showNoticeBanner && (
           <div className="no-print border-b border-slate-200 bg-[#EEF3F8] px-4 py-1.5 text-[11px] font-medium text-slate-600 md:px-7">
-            {SYNTHETIC_NOTICE}
+            {!backendConnected
+              ? 'Live Backend Not Connected · External CCTV, Vahan, and Parivahan databases are not linked.'
+              : dataMode === 'DEMO'
+                ? 'Demo mode active · Not connected to live CCTV, Vahan, or Parivahan databases.'
+                : 'No fabricated live records displayed · External CCTV, Vahan, and Parivahan databases are not connected. Connect authorized feeds or run the optional Python CV service.'}
           </div>
         )}
 

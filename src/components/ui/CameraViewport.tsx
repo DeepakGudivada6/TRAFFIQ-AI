@@ -46,7 +46,15 @@ export function CameraViewport({
     <div
       className={`relative w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-900 shadow-sm ${aspectClass}`}
     >
-      {imgError ? (
+      {camera.dataSource === 'AWAITING_FEED' ? (
+        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-6 text-center text-slate-200">
+          <Camera className="mb-2.5 h-8 w-8 text-teal-400" aria-hidden="true" />
+          <p className="text-sm font-semibold text-white">Waiting for Live Data</p>
+          <p className="mt-1 max-w-xs text-xs text-slate-400">
+            No live CCTV stream connected for {camera.name}. Connect an authorized stream gateway or optional CV backend to view video frames.
+          </p>
+        </div>
+      ) : imgError ? (
         <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-100 via-blue-50 to-teal-50 p-6 text-center text-slate-600">
           <Camera className="mb-2 h-8 w-8 text-teal-600" aria-hidden="true" />
           <p className="text-sm font-semibold text-slate-900">{camera.name}</p>
@@ -55,7 +63,7 @@ export function CameraViewport({
       ) : (
         <img
           src={src}
-          alt={`${camera.name} simulated traffic scene in ${camera.city}`}
+          alt={`${camera.name} reference traffic scene in ${camera.city}`}
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
           className="h-full w-full object-cover"
@@ -126,7 +134,13 @@ export function CameraViewport({
             {!compact && (
               <>
                 <span aria-hidden="true">·</span>
-                <span>SIMULATED reference scene (not live CCTV)</span>
+                <span>
+                  {camera.dataSource === 'LIVE'
+                    ? 'Live stream'
+                    : camera.dataSource === 'AWAITING_FEED'
+                      ? 'Waiting for live stream'
+                      : 'Reference scene (not live CCTV)'}
+                </span>
               </>
             )}
           </div>

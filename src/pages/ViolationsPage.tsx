@@ -16,10 +16,10 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { LiveEmptyState } from '../components/ui/LiveEmptyState';
 import {
   DEMO_FINE_SCHEDULE_INR,
   DEMO_PRIVACY_DISCLAIMER,
-  DEMO_VEHICLE_REGISTRY,
   lookupDemoVehicle,
 } from '../data/demoVehicleRegistry';
 import { MEDIA_ASSETS } from '../data/mediaAssets';
@@ -156,12 +156,12 @@ export function ViolationsPage({
   // Registry search
   const [registryQuery, setRegistryQuery] = useState('');
 
-  // Record demo event modal
+  // Record event modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [newType, setNewType] = useState<ViolationCategory>('Possible Triple-Riding');
-  const [newVehicleId, setNewVehicleId] = useState(DEMO_VEHICLE_REGISTRY[1].demoRegId);
-  const [newCameraId, setNewCameraId] = useState(cameras[0]?.id ?? 'cam-vja-01');
+  const [newVehicleId, setNewVehicleId] = useState('');
+  const [newCameraId, setNewCameraId] = useState(cameras[0]?.id ?? '');
   const [newSignalState, setNewSignalState] = useState<SignalPhase>('RED');
   const [newConfidence, setNewConfidence] = useState(0.76);
   const [newRiderCount, setNewRiderCount] = useState(3);
@@ -207,15 +207,17 @@ export function ViolationsPage({
 
   const filteredRegistry = useMemo(() => {
     const q = registryQuery.trim().toLowerCase();
-    if (!q) return DEMO_VEHICLE_REGISTRY;
-    return DEMO_VEHICLE_REGISTRY.filter(
-      (r) =>
-        r.demoRegId.toLowerCase().includes(q) ||
-        r.vehicleClass.toLowerCase().includes(q) ||
-        r.bodyCategory.toLowerCase().includes(q) ||
-        r.zoneLabel.toLowerCase().includes(q),
+    const uniqueVehicles = Array.from(
+      new Map(violations.map((v) => [v.demoVehicleId, v])).values(),
     );
-  }, [registryQuery]);
+    if (!q) return uniqueVehicles;
+    return uniqueVehicles.filter(
+      (r) =>
+        r.demoVehicleId.toLowerCase().includes(q) ||
+        r.vehicleClass.toLowerCase().includes(q) ||
+        r.city.toLowerCase().includes(q),
+    );
+  }, [registryQuery, violations]);
 
   const handleReviewAction = async (status: ViolationReviewStatus) => {
     if (!active) return;
@@ -258,22 +260,22 @@ export function ViolationsPage({
 
   return (
     <div className="space-y-5">
-      {/* Prominent Ethics / Privacy / Demo Banner */}
+      {/* Honest Ethics / Privacy / Non-Government Connectivity Banner */}
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-950">
         <div className="flex items-start gap-2.5">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
           <div className="space-y-0.5">
             <div className="font-semibold">
-              DEMO DATA ONLY — AI-Assisted Human Review Workflow (No Automated Penalties)
+              AI-Assisted Human Review Workflow — No Government Database Connectivity
             </div>
             <p className="text-[11px] leading-relaxed text-amber-900/90">
-              {DEMO_PRIVACY_DISCLAIMER} Every computer-vision detection requires manual verification by an
-              authorized demonstration officer before a sample challan draft can be created.
+              {DEMO_PRIVACY_DISCLAIMER} No live Vahan, Parivahan, or automated penalty systems are
+              connected. Every logged event requires manual officer review before drafting a record.
             </p>
           </div>
         </div>
         <span className="rounded-md border border-amber-300 bg-white px-2.5 py-1 font-mono text-[10px] font-bold tracking-wide text-amber-900">
-          DEMO DATA · LOCAL ONLY
+          {violations.length === 0 ? 'WAITING FOR LIVE DATA' : 'LOCAL REVIEW ONLY'}
         </span>
       </div>
 
@@ -285,7 +287,7 @@ export function ViolationsPage({
           </h2>
           <p className="text-xs text-slate-500">
             Review red-light jumps, stop-line breaches, wrong-way movements, rider counts, and
-            helmet-model availability using fictional demonstration records.
+            helmet-model availability when connected to live detection streams.
           </p>
         </div>
 
@@ -295,7 +297,7 @@ export function ViolationsPage({
           className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-teal-700 cursor-pointer"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Record Demo Event</span>
+          <span>Log Manual Event</span>
         </button>
       </div>
 
@@ -322,7 +324,7 @@ export function ViolationsPage({
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
         {[
           { id: 'queue' as const, label: 'Review Queue', icon: UserCheck },
-          { id: 'registry' as const, label: 'Fictional Demo Registry', icon: Database },
+          { id: 'registry' as const, label: 'Observed Vehicle Log', icon: Database },
           { id: 'capabilities' as const, label: 'Model Capability Matrix', icon: Cpu },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -425,8 +427,21 @@ export function ViolationsPage({
                   <tbody className="divide-y divide-slate-100">
                     {filtered.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
-                          No demo violation events match your current filters.
+                        <td colSpan={7} className="p-4">
+                          <LiveEmptyState
+                            compact
+                            variant="waiting"
+                            title={
+                              violations.length === 0
+                                ? 'Waiting for Live Data'
+                                : 'No Matching Violation Events'
+                            }
+                            description={
+                              violations.length === 0
+                                ? 'No real-time violation detections are available. Connect the optional Python CV backend and authorized camera feeds to populate this queue.'
+                                : 'Adjust your search or status filters to view matching events.'
+                            }
+                          />
                         </td>
                       </tr>
                     ) : (
@@ -704,11 +719,11 @@ export function ViolationsPage({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-display text-base font-bold text-slate-900">
-                Fictional Demonstration Vehicle Registry (DEMO DATA)
+                Observed Vehicle Identifiers
               </h3>
               <p className="text-xs text-slate-500">
-                Strictly synthetic sample identifiers with zero personal owner names, phone numbers,
-                emails, or street addresses. Not connected to Vahan or Parivahan.
+                Local event-derived identifiers only. No personal owner names, phone numbers,
+                emails, or government registry lookups (not connected to Vahan or Parivahan).
               </p>
             </div>
             <div className="relative">
@@ -720,7 +735,7 @@ export function ViolationsPage({
                 type="text"
                 value={registryQuery}
                 onChange={(e) => setRegistryQuery(e.target.value)}
-                placeholder="Search DEMO-AP-*, class, zone..."
+                placeholder="Search identifier, class, city..."
                 className="w-64 rounded-lg border border-slate-200 bg-white py-2 pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400"
               />
             </div>
@@ -728,36 +743,47 @@ export function ViolationsPage({
 
           <div className="panel-surface overflow-hidden rounded-xl">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] border-collapse text-left text-xs">
+              <table className="w-full min-w-[640px] border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-[#EEF3F8] text-slate-600">
-                    <th className="px-4 py-3 font-semibold">Fictional Reg ID</th>
+                    <th className="px-4 py-3 font-semibold">Vehicle ID</th>
                     <th className="px-4 py-3 font-semibold">Class</th>
-                    <th className="px-4 py-3 font-semibold">Body Category</th>
-                    <th className="px-4 py-3 font-semibold">Color</th>
-                    <th className="px-4 py-3 font-semibold">Fuel</th>
-                    <th className="px-4 py-3 font-semibold">Zone Label</th>
+                    <th className="px-4 py-3 font-semibold">Last Location</th>
+                    <th className="px-4 py-3 font-semibold">City</th>
+                    <th className="px-4 py-3 font-semibold">Review Status</th>
                     <th className="px-4 py-3 font-semibold">Privacy Guard</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredRegistry.map((r) => (
-                    <tr key={r.demoRegId} className="hover:bg-[#F7F9FC]">
-                      <td className="px-4 py-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                        {r.demoRegId}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-slate-800 whitespace-nowrap">
-                        {r.vehicleClass}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">{r.bodyCategory}</td>
-                      <td className="px-4 py-3 text-slate-600">{r.color}</td>
-                      <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{r.fuelCategory}</td>
-                      <td className="px-4 py-3 text-slate-600">{r.zoneLabel}</td>
-                      <td className="px-4 py-3 text-[11px] font-medium text-teal-700">
-                        No PII stored (DEMO)
+                  {filteredRegistry.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-4">
+                        <LiveEmptyState
+                          compact
+                          variant="waiting"
+                          title="Waiting for Live Data"
+                          description="No vehicle identifiers have been recorded yet. Connect a live detection backend to populate observed vehicles without storing personal data."
+                        />
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredRegistry.map((r) => (
+                      <tr key={r.demoVehicleId} className="hover:bg-[#F7F9FC]">
+                        <td className="px-4 py-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                          {r.demoVehicleId}
+                        </td>
+                        <td className="px-4 py-3 font-medium text-slate-800 whitespace-nowrap">
+                          {r.vehicleClass}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">{r.location}</td>
+                        <td className="px-4 py-3 text-slate-600">{r.city}</td>
+                        <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{r.reviewStatus}</td>
+                        <td className="px-4 py-3 text-[11px] font-medium text-teal-700">
+                          No PII / No Vahan lookup
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -854,33 +880,40 @@ export function ViolationsPage({
                 </label>
 
                 <label className="block space-y-1">
-                  <span className="font-medium text-slate-700">Fictional vehicle (DEMO)</span>
-                  <select
+                  <span className="font-medium text-slate-700">Vehicle identifier</span>
+                  <input
+                    type="text"
+                    required
                     value={newVehicleId}
                     onChange={(e) => setNewVehicleId(e.target.value)}
+                    placeholder="e.g. REF-CAM-0102"
                     className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs"
-                  >
-                    {DEMO_VEHICLE_REGISTRY.map((r) => (
-                      <option key={r.demoRegId} value={r.demoRegId}>
-                        {r.demoRegId} · {r.vehicleClass}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </label>
 
                 <label className="block space-y-1">
                   <span className="font-medium text-slate-700">Camera source</span>
-                  <select
-                    value={newCameraId}
-                    onChange={(e) => setNewCameraId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
-                  >
-                    {cameras.map((cam) => (
-                      <option key={cam.id} value={cam.id}>
-                        {cam.code} · {cam.city}
-                      </option>
-                    ))}
-                  </select>
+                  {cameras.length > 0 ? (
+                    <select
+                      value={newCameraId}
+                      onChange={(e) => setNewCameraId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                    >
+                      {cameras.map((cam) => (
+                        <option key={cam.id} value={cam.id}>
+                          {cam.code} · {cam.city}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={newCameraId}
+                      onChange={(e) => setNewCameraId(e.target.value)}
+                      placeholder="No cameras connected (optional ID)"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                    />
+                  )}
                 </label>
 
                 <label className="block space-y-1">

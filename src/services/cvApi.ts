@@ -8,11 +8,41 @@ import type {
 export const MAX_MP4_BYTES = 100 * 1024 * 1024; // 100 MB
 
 export async function fetchCvStatus(): Promise<CvServiceStatus> {
-  const res = await fetch('/api/cv/status');
-  if (!res.ok) {
-    throw new Error(`Status check failed (HTTP ${res.status})`);
+  try {
+    const res = await fetch('/api/cv/status');
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return (await res.json()) as CvServiceStatus;
+  } catch {
+    return {
+      serviceOnline: false,
+      ready: false,
+      demoMode: true,
+      serviceConfigured: false,
+      statusLabel: 'Simulated Demo Mode',
+      pythonVersion: null,
+      os: null,
+      opencvInstalled: false,
+      opencvVersion: null,
+      ultralyticsInstalled: false,
+      ultralyticsVersion: null,
+      torchInstalled: false,
+      torchVersion: null,
+      trackerAvailable: false,
+      device: 'cpu',
+      cudaAvailable: false,
+      gpuName: null,
+      gpuMemoryGb: null,
+      modelWeightsFound: false,
+      modelFilename: 'yolo11n.pt',
+      modelPath: null,
+      modelsDir: 'cv_service/models',
+      missingComponents: [],
+      supportedClasses: ['Car', 'Motorcycle', 'Bus', 'Truck'],
+      officialModels: [],
+    };
   }
-  return (await res.json()) as CvServiceStatus;
 }
 
 export async function fetchSampleVideos(): Promise<{ directory: string; videos: CvSampleVideo[] }> {

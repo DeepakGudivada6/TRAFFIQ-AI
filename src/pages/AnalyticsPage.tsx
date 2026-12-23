@@ -324,21 +324,35 @@ export function AnalyticsPage({ onNotify }: AnalyticsPageProps) {
 
   if (error || !session || !activeResult) {
     return (
-      <div className="panel-surface rounded-xl p-6 text-center">
+      <div className="panel-surface rounded-xl p-8 text-center">
         <h2 className="font-display text-base font-bold text-slate-900">
-          Stored simulation analytics unavailable
+          {error ? 'Live Backend Not Connected' : 'Waiting for Live Data — No Stored Sessions Yet'}
         </h2>
-        <p className="mt-1 text-xs text-slate-500">
-          {error ?? 'No stored simulation sessions were found yet.'}
+        <p className="mx-auto mt-1.5 max-w-md text-xs text-slate-500">
+          {error ??
+            'No traffic analytics sessions are stored yet. Run an on-demand Fixed-Time vs Adaptive simulation session to generate real measured charts and PDF/CSV reports.'}
         </p>
-        <button
-          type="button"
-          onClick={() => void loadSessions()}
-          className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
-        >
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Retry</span>
-        </button>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          {!error && (
+            <button
+              type="button"
+              disabled={runningSim}
+              onClick={() => void handleRunAndSave()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-60 cursor-pointer"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{runningSim ? 'Running Simulation...' : 'Run & Save Session'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadSessions()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
       </div>
     );
   }

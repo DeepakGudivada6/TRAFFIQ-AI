@@ -63,7 +63,7 @@ export function SettingsPage({
               Show demo detection boxes on Overview
             </div>
             <div className="mt-0.5 text-xs text-slate-500">
-              Enable synthetic bounding-box annotations on the primary camera scene by default.
+              Enable bounding-box overlays when a connected camera stream provides detections.
             </div>
           </div>
           <input
@@ -92,10 +92,10 @@ export function SettingsPage({
         <div className="flex items-center justify-between gap-4 p-5">
           <div>
             <div className="text-sm font-semibold text-slate-900">
-              Show simulated-data disclosure bar
+              Show data connectivity notice bar
             </div>
             <div className="mt-0.5 text-xs text-slate-500">
-              Display the reminder that TRAFFIQ AI uses synthetic demonstration data.
+              Display the reminder showing live backend, CCTV, and government registry connection status.
             </div>
           </div>
           <input
@@ -355,10 +355,10 @@ export function SettingsPage({
       <div className="panel-surface flex flex-wrap items-center justify-between gap-4 rounded-xl p-5">
         <div>
           <div className="text-sm font-semibold text-slate-900">
-            Introduction & demo data controls
+            Introduction & local state controls
           </div>
           <div className="mt-0.5 text-xs text-slate-500">
-            Replay the cinematic opening sequence or restore all synthetic backend records.
+            Replay the cinematic opening sequence or clear stored backend records back to default empty state.
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -376,7 +376,7 @@ export function SettingsPage({
             className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Reset Demo Data</span>
+            <span>Clear Stored Records</span>
           </button>
         </div>
       </div>

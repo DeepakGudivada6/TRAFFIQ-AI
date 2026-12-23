@@ -40,6 +40,9 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
+const IS_DEMO_MODE =
+  (process.env.APP_MODE ?? '').toLowerCase() === 'demo' ||
+  (process.env.ENABLE_DEMO_DATA ?? '').toLowerCase() === 'true';
 const MAX_CV_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
 const SAMPLE_VIDEOS_DIR = path.resolve(__dirname, 'public', 'videos');
 const SAFE_MP4_NAME_RE = /^[a-zA-Z0-9._-]+\.mp4$/i;
@@ -147,19 +150,23 @@ async function forwardMp4ToCvService(
   }
 }
 
-// In-memory synthetic demo state (no external DB or government integrations)
-let cameras: CameraFeed[] = INITIAL_CAMERAS.map((c) => ({ ...c, breakdown: { ...c.breakdown } }));
-let alerts = INITIAL_ALERTS.map((a) => ({ ...a }));
-let violations: ViolationRecord[] = INITIAL_VIOLATIONS.map((v) => ({ ...v }));
-let demoChallans: DemoChallanRecord[] = INITIAL_DEMO_CHALLANS.map((c) => ({ ...c }));
-let emergencies: EmergencyCorridor[] = INITIAL_EMERGENCIES.map((e) => ({
-  ...e,
-  corridorNodes: [...e.corridorNodes],
-}));
-const routes = INITIAL_ROUTES.map((r) => ({ ...r }));
-const operators = INITIAL_OPERATORS.map((o) => ({ ...o }));
+// Default production state starts empty (no fictional violations, challans, or fabricated counts).
+// Set APP_MODE=demo (or ENABLE_DEMO_DATA=true) only when you explicitly want seeded sample data.
+let cameras: CameraFeed[] = IS_DEMO_MODE
+  ? INITIAL_CAMERAS.map((c) => ({ ...c, breakdown: { ...c.breakdown } }))
+  : [];
+let alerts = IS_DEMO_MODE ? INITIAL_ALERTS.map((a) => ({ ...a })) : [];
+let violations: ViolationRecord[] = IS_DEMO_MODE ? INITIAL_VIOLATIONS.map((v) => ({ ...v })) : [];
+let demoChallans: DemoChallanRecord[] = IS_DEMO_MODE
+  ? INITIAL_DEMO_CHALLANS.map((c) => ({ ...c }))
+  : [];
+let emergencies: EmergencyCorridor[] = IS_DEMO_MODE
+  ? INITIAL_EMERGENCIES.map((e) => ({ ...e, corridorNodes: [...e.corridorNodes] }))
+  : [];
+const routes = IS_DEMO_MODE ? INITIAL_ROUTES.map((r) => ({ ...r })) : [];
+const operators = IS_DEMO_MODE ? INITIAL_OPERATORS.map((o) => ({ ...o })) : [];
 
-// Persistent local store for ACTUAL simulation session results (no paid/external DB)
+// Persistent local store for user-executed simulation session results
 const ANALYTICS_DATA_DIR = path.resolve(__dirname, 'data');
 const ANALYTICS_STORE_PATH = path.resolve(ANALYTICS_DATA_DIR, 'analytics_sessions.json');
 
@@ -179,14 +186,19 @@ function loadAnalyticsSessions(): StoredSimulationSession[] {
     if (fs.existsSync(ANALYTICS_STORE_PATH)) {
       const raw = fs.readFileSync(ANALYTICS_STORE_PATH, 'utf8');
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.sessionId && parsed[0]?.adaptive) {
-        return parsed as StoredSimulationSession[];
+      if (Array.isArray(parsed)) {
+        const filtered = IS_DEMO_MODE
+          ? parsed
+          : parsed.filter((s) => s && !s.isSeededBaseline);
+        if (filtered.length > 0 && filtered[0]?.sessionId && filtered[0]?.adaptive) {
+          return filtered as StoredSimulationSession[];
+        }
       }
     }
   } catch (err) {
-    console.warn('Failed reading analytics_sessions.json, re-seeding from engine:', err);
+    console.warn('Failed reading analytics_sessions.json:', err);
   }
-  return seedDefaultAnalyticsSessions();
+  return IS_DEMO_MODE ? seedDefaultAnalyticsSessions() : [];
 }
 
 function saveAnalyticsSessions(sessions: StoredSimulationSession[]): void {
@@ -238,7 +250,9 @@ function buildOverview(): OverviewPayload {
     : 0;
 
   return {
-    dataSource: 'SIMULATED_DEMO',
+    dataSource: IS_DEMO_MODE ? 'SIMULATED_DEMO' : 'LIVE_BACKEND',
+    mode: IS_DEMO_MODE ? 'DEMO' : 'LIVE',
+    dataAvailable: activeCameras.length > 0,
     generatedAt: new Date().toISOString(),
     summary: {
       totalVehiclesPerHour: sumVehicles,
@@ -251,9 +265,9 @@ function buildOverview(): OverviewPayload {
       adaptiveDelayReductionPct,
     },
     breakdown,
-    hourlyFlow: INITIAL_HOURLY_FLOW,
+    hourlyFlow: IS_DEMO_MODE ? INITIAL_HOURLY_FLOW : [],
     alerts,
-    featuredCameraId: cameras[0]?.id ?? 'cam-vja-01',
+    featuredCameraId: cameras[0]?.id ?? null,
     cameras,
   };
 }
@@ -278,7 +292,14 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, mode: 'SIMULATED_DEMO', timestamp: new Date().toISOString() });
+    res.json({
+      ok: true,
+      mode: IS_DEMO_MODE ? 'DEMO' : 'LIVE',
+      cvServiceConfigured: isCvServiceUrlConfigured(),
+      cctvConnected: false,
+      governmentRegistryConnected: false,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.get('/api/overview', (_req, res) => {
@@ -321,7 +342,7 @@ async function startServer() {
   });
 
   app.get('/api/cameras', (_req, res) => {
-    res.json({ dataSource: 'SIMULATED_DEMO', cameras });
+    res.json({ dataSource: IS_DEMO_MODE ? 'SIMULATED_DEMO' : 'LIVE_BACKEND', cameras });
   });
 
   app.post('/api/cameras', (req, res) => {
@@ -345,31 +366,31 @@ async function startServer() {
       city,
       intersection: intersection || name,
       corridor,
-      status: 'Active',
-      densityPercent: 48,
-      congestion: 'Moderate',
-      avgWaitSec: 26,
-      vehicleCountHour: 1120,
-      signalPhase: 'GREEN',
-      signalRemainingSec: 30,
+      status: IS_DEMO_MODE ? 'Active' : 'Standby',
+      densityPercent: 0,
+      congestion: 'Smooth',
+      avgWaitSec: 0,
+      vehicleCountHour: 0,
+      signalPhase: 'RED',
+      signalRemainingSec: 0,
       signalMode: 'Adaptive Demo',
-      resolution: '1920 × 1080',
-      fps: 25,
+      resolution: '—',
+      fps: 0,
       imageKey: 'benz_circle',
       breakdown: {
-        cars: 390,
-        motorcycles: 480,
-        autoRickshaws: 140,
-        buses: 70,
-        trucks: 40,
+        cars: 0,
+        motorcycles: 0,
+        autoRickshaws: 0,
+        buses: 0,
+        trucks: 0,
       },
       demoBoxes: [],
-      lastUpdated: 'Just added (simulated)',
-      dataSource: 'SIMULATED_DEMO',
+      lastUpdated: 'Waiting for live feed',
+      dataSource: IS_DEMO_MODE ? 'SIMULATED_DEMO' : 'AWAITING_FEED',
     };
 
     cameras = [...cameras, newCam];
-    res.status(201).json({ camera: newCam, dataSource: 'SIMULATED_DEMO' });
+    res.status(201).json({ camera: newCam, dataSource: newCam.dataSource });
   });
 
   app.patch('/api/cameras/:id', (req, res) => {
@@ -408,15 +429,15 @@ async function startServer() {
 
   app.get('/api/demo-registry', (_req, res) => {
     res.json({
-      dataSource: 'DEMO_DATA',
+      dataSource: IS_DEMO_MODE ? 'DEMO_DATA' : 'LIVE_BACKEND',
       disclaimer: DEMO_PRIVACY_DISCLAIMER,
-      vehicles: DEMO_VEHICLE_REGISTRY,
+      vehicles: IS_DEMO_MODE ? DEMO_VEHICLE_REGISTRY : [],
     });
   });
 
   app.get('/api/violations', (_req, res) => {
     res.json({
-      dataSource: 'DEMO_DATA',
+      dataSource: IS_DEMO_MODE ? 'DEMO_DATA' : 'LIVE_BACKEND',
       disclaimer: DEMO_PRIVACY_DISCLAIMER,
       violations,
     });
@@ -451,8 +472,18 @@ async function startServer() {
     const demoVehicleId =
       typeof body.demoVehicleId === 'string' && /^DEMO-[A-Z0-9-]+$/i.test(body.demoVehicleId.trim())
         ? body.demoVehicleId.trim().toUpperCase().slice(0, 24)
-        : DEMO_VEHICLE_REGISTRY[0].demoRegId;
-    const regMatch = DEMO_VEHICLE_REGISTRY.find((r) => r.demoRegId === demoVehicleId);
+        : typeof body.demoVehicleId === 'string' && body.demoVehicleId.trim().length >= 3
+          ? body.demoVehicleId.trim().toUpperCase().slice(0, 24)
+          : IS_DEMO_MODE
+            ? DEMO_VEHICLE_REGISTRY[0].demoRegId
+            : '';
+    if (!demoVehicleId) {
+      res.status(400).json({ error: 'Vehicle identifier is required.' });
+      return;
+    }
+    const regMatch = IS_DEMO_MODE
+      ? DEMO_VEHICLE_REGISTRY.find((r) => r.demoRegId === demoVehicleId)
+      : undefined;
     const camMatch = cameras.find((c) => c.id === body.cameraId) ?? cameras[0];
     const now = new Date();
     const seq = violations.length + 151;
@@ -556,7 +587,7 @@ async function startServer() {
 
   app.get('/api/challans', (_req, res) => {
     res.json({
-      dataSource: 'DEMO_DATA',
+      dataSource: IS_DEMO_MODE ? 'DEMO_DATA' : 'LIVE_BACKEND',
       disclaimer: DEMO_PRIVACY_DISCLAIMER,
       challans: demoChallans,
     });
@@ -639,7 +670,7 @@ async function startServer() {
   });
 
   app.get('/api/emergencies', (_req, res) => {
-    res.json({ dataSource: 'DEMO_DATA', emergencies });
+    res.json({ dataSource: IS_DEMO_MODE ? 'DEMO_DATA' : 'LIVE_BACKEND', emergencies });
   });
 
   app.post('/api/emergencies', (req, res) => {
@@ -749,13 +780,13 @@ async function startServer() {
   });
 
   app.get('/api/routes', (_req, res) => {
-    res.json({ dataSource: 'SIMULATED_DEMO', routes });
+    res.json({ dataSource: IS_DEMO_MODE ? 'SIMULATED_DEMO' : 'LIVE_BACKEND', routes });
   });
 
   app.get('/api/analytics', (_req, res) => {
     res.json({
-      dataSource: 'SIMULATED_DEMO',
-      hourlyFlow: INITIAL_HOURLY_FLOW,
+      dataSource: IS_DEMO_MODE ? 'SIMULATED_DEMO' : 'LIVE_BACKEND',
+      hourlyFlow: IS_DEMO_MODE ? INITIAL_HOURLY_FLOW : [],
       cameras,
       storedSessionCount: analyticsSessions.length,
     });
@@ -934,17 +965,24 @@ async function startServer() {
   });
 
   app.get('/api/operators', (_req, res) => {
-    res.json({ dataSource: 'SIMULATED_DEMO', operators });
+    res.json({ dataSource: IS_DEMO_MODE ? 'SIMULATED_DEMO' : 'LIVE_BACKEND', operators });
   });
 
   app.post('/api/reset', (_req, res) => {
-    cameras = INITIAL_CAMERAS.map((c) => ({ ...c, breakdown: { ...c.breakdown } }));
-    alerts = INITIAL_ALERTS.map((a) => ({ ...a }));
-    violations = INITIAL_VIOLATIONS.map((v) => ({ ...v }));
-    demoChallans = INITIAL_DEMO_CHALLANS.map((c) => ({ ...c }));
-    emergencies = INITIAL_EMERGENCIES.map((e) => ({ ...e, corridorNodes: [...e.corridorNodes] }));
-    analyticsSessions = seedDefaultAnalyticsSessions();
-    res.json({ ok: true, dataSource: 'DEMO_DATA' });
+    cameras = IS_DEMO_MODE
+      ? INITIAL_CAMERAS.map((c) => ({ ...c, breakdown: { ...c.breakdown } }))
+      : [];
+    alerts = IS_DEMO_MODE ? INITIAL_ALERTS.map((a) => ({ ...a })) : [];
+    violations = IS_DEMO_MODE ? INITIAL_VIOLATIONS.map((v) => ({ ...v })) : [];
+    demoChallans = IS_DEMO_MODE ? INITIAL_DEMO_CHALLANS.map((c) => ({ ...c })) : [];
+    emergencies = IS_DEMO_MODE
+      ? INITIAL_EMERGENCIES.map((e) => ({ ...e, corridorNodes: [...e.corridorNodes] }))
+      : [];
+    analyticsSessions = IS_DEMO_MODE ? seedDefaultAnalyticsSessions() : [];
+    if (!IS_DEMO_MODE) {
+      saveAnalyticsSessions([]);
+    }
+    res.json({ ok: true, mode: IS_DEMO_MODE ? 'DEMO' : 'LIVE' });
   });
 
   app.get('/api/reports/export', (req, res) => {
@@ -954,9 +992,13 @@ async function startServer() {
     if (format === 'json') {
       const payload =
         type === 'violations'
-          ? { dataSource: 'SIMULATED_DEMO', generatedAt: new Date().toISOString(), violations }
+          ? { dataSource: IS_DEMO_MODE ? 'SIMULATED_DEMO' : 'LIVE_BACKEND', generatedAt: new Date().toISOString(), violations }
           : type === 'analytics'
-            ? { dataSource: 'SIMULATED_DEMO', generatedAt: new Date().toISOString(), hourlyFlow: INITIAL_HOURLY_FLOW }
+            ? {
+                dataSource: IS_DEMO_MODE ? 'SIMULATED_DEMO' : 'LIVE_BACKEND',
+                generatedAt: new Date().toISOString(),
+                hourlyFlow: IS_DEMO_MODE ? INITIAL_HOURLY_FLOW : [],
+              }
             : buildOverview();
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Content-Disposition', `attachment; filename="traffiq-${type}-demo.json"`);
@@ -991,9 +1033,10 @@ async function startServer() {
         ),
       ];
     } else if (type === 'analytics') {
+      const exportFlow = IS_DEMO_MODE ? INITIAL_HOURLY_FLOW : [];
       csvRows = [
         'Hour,Cars,Motorcycles,Auto-Rickshaws,Buses,Trucks,Total,Fixed Delay Sec,Adaptive Demo Delay Sec,Note',
-        ...INITIAL_HOURLY_FLOW.map((h) =>
+        ...exportFlow.map((h) =>
           [
             h.hour,
             h.cars,
@@ -1004,7 +1047,7 @@ async function startServer() {
             h.total,
             h.avgDelaySec,
             h.adaptiveDelaySec,
-            'SIMULATED_DEMO',
+            IS_DEMO_MODE ? 'SIMULATED_DEMO' : 'LIVE_BACKEND',
           ]
             .map(escapeCsvCell)
             .join(','),
@@ -1048,7 +1091,7 @@ async function startServer() {
     const baseUrl = getCvServiceBaseUrl();
     const serviceConfigured = isCvServiceUrlConfigured();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), serviceConfigured ? 2500 : 800);
     try {
       const upstream = await fetch(`${baseUrl}/status`, { signal: controller.signal });
       if (!upstream.ok) {
@@ -1057,6 +1100,7 @@ async function startServer() {
       const data = (await upstream.json()) as { ready?: boolean };
       res.json({
         ...data,
+        demoMode: false,
         serviceUrl: baseUrl,
         serviceConfigured,
         statusLabel: data.ready ? 'Connected & Ready' : 'Model Not Installed',
@@ -1065,8 +1109,11 @@ async function startServer() {
       res.json({
         serviceOnline: false,
         ready: false,
+        demoMode: !serviceConfigured,
         serviceConfigured,
-        statusLabel: 'Computer Vision Service Not Connected',
+        statusLabel: serviceConfigured
+          ? 'Live Backend Not Connected'
+          : 'Waiting for Live Data (Optional CV_SERVICE_URL)',
         serviceUrl: baseUrl,
         pythonVersion: null,
         os: null,
@@ -1085,11 +1132,13 @@ async function startServer() {
         modelFilename: 'yolo11n.pt',
         modelPath: null,
         modelsDir: 'cv_service/models',
-        missingComponents: [
-          'Computer Vision Service Not Connected',
-          'OpenCV / Ultralytics YOLO environment (cv_service/.venv)',
-          'Official YOLO weights (e.g. cv_service/models/yolo11n.pt)',
-        ],
+        missingComponents: serviceConfigured
+          ? [
+              'Configured CV_SERVICE_URL is unreachable',
+              'OpenCV / Ultralytics YOLO environment (cv_service/.venv)',
+              'Official YOLO weights (e.g. cv_service/models/yolo11n.pt)',
+            ]
+          : [],
         supportedClasses: ['Car', 'Motorcycle', 'Bus', 'Truck'],
         officialModels: OFFICIAL_MODELS_FALLBACK,
       });
@@ -1160,10 +1209,13 @@ async function startServer() {
         const result = await forwardMp4ToCvService(body, safeName, params);
         res.status(result.status).json(result.body);
       } catch {
+        const serviceConfigured = isCvServiceUrlConfigured();
         res.status(503).json({
-          error:
-            'Computer Vision Service Not Connected. No cloud API is required — start the optional local Python backend (python cv_service/server.py) to run real vehicle detection.',
-          statusLabel: 'Computer Vision Service Not Connected',
+          error: serviceConfigured
+            ? 'The configured CV_SERVICE_URL is unreachable. Use Simulated Camera Feed Demo mode or check that the FastAPI backend is running.'
+            : 'Running in Simulated Demo Mode. Real MP4 YOLO inference is optional — use the Simulated Camera Feed Demo tab, or start cv_service/server.py later.',
+          statusLabel: serviceConfigured ? 'Optional CV Service Unreachable' : 'Simulated Demo Mode',
+          demoMode: !serviceConfigured,
           serviceOffline: true,
         });
       }
@@ -1194,10 +1246,13 @@ async function startServer() {
       const result = await forwardMp4ToCvService(bytes, path.basename(resolved), params);
       res.status(result.status).json(result.body);
     } catch {
+      const serviceConfigured = isCvServiceUrlConfigured();
       res.status(503).json({
-        error:
-          'Computer Vision Service Not Connected. No cloud API is required — start the optional local Python backend (python cv_service/server.py) to run real vehicle detection.',
-        statusLabel: 'Computer Vision Service Not Connected',
+        error: serviceConfigured
+          ? 'The configured CV_SERVICE_URL is unreachable. Use Simulated Camera Feed Demo mode or check that the FastAPI backend is running.'
+          : 'Running in Simulated Demo Mode. Real MP4 YOLO inference is optional — use the Simulated Camera Feed Demo tab, or start cv_service/server.py later.',
+        statusLabel: serviceConfigured ? 'Optional CV Service Unreachable' : 'Simulated Demo Mode',
+        demoMode: !serviceConfigured,
         serviceOffline: true,
       });
     }
@@ -1254,10 +1309,13 @@ async function startServer() {
         }
         res.status(upstream.status).json(json);
       } catch {
+        const serviceConfigured = isCvServiceUrlConfigured();
         res.status(503).json({
-          error:
-            'Computer Vision Service Not Connected. No cloud API is required — start the optional local Python backend (python cv_service/server.py) to run local violation analysis.',
-          statusLabel: 'Computer Vision Service Not Connected',
+          error: serviceConfigured
+            ? 'The configured CV_SERVICE_URL is unreachable. Existing simulated demo violations remain active.'
+            : 'Running in Simulated Demo Mode. Real MP4 violation analysis is optional — start cv_service/server.py later to enable it.',
+          statusLabel: serviceConfigured ? 'Optional CV Service Unreachable' : 'Simulated Demo Mode',
+          demoMode: !serviceConfigured,
           serviceOffline: true,
         });
       } finally {
@@ -1284,7 +1342,12 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TRAFFIQ AI server listening on http://localhost:${PORT} (SIMULATED_DEMO mode)`);
+    const cvMode = isCvServiceUrlConfigured()
+      ? `optional CV_SERVICE_URL=${getCvServiceBaseUrl()}`
+      : 'CV_SERVICE_URL optional/unset';
+    console.log(
+      `TRAFFIQ AI server listening on http://localhost:${PORT} (mode=${IS_DEMO_MODE ? 'DEMO' : 'LIVE'} · ${cvMode})`,
+    );
   });
 }
 

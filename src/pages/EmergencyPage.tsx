@@ -318,12 +318,11 @@ export function EmergencyPage({
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
           <div>
             <div className="font-semibold">
-              DEMO MODE — Simulated Emergency Priority Authority Dashboard
+              Simulated Emergency Priority Console — No Live Dispatch Connected
             </div>
             <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900/90">
-              All emergency vehicles, incidents, signal transitions, and corridors are strictly
-              fictional local simulations. Not connected to real emergency dispatch systems or
-              public-road traffic signal infrastructure.
+              Emergency vehicle preemption drills operate on the local 3D simulation engine only.
+              Not connected to real emergency dispatch systems or public-road traffic signal infrastructure.
             </p>
           </div>
         </div>
@@ -927,7 +926,7 @@ export function EmergencyPage({
         <div className="panel-surface overflow-hidden rounded-xl xl:col-span-7">
           <div className="border-b border-slate-200 bg-[#EEF3F8] px-4 py-3">
             <h3 className="font-display text-sm font-bold text-slate-900">
-              Emergency Event & Corridor History (DEMO DATA)
+              Emergency Event & Corridor History
             </h3>
           </div>
           <div className="overflow-x-auto">
@@ -937,13 +936,21 @@ export function EmergencyPage({
                   <th className="px-3.5 py-2.5 font-semibold">Unit / Incident</th>
                   <th className="px-3.5 py-2.5 font-semibold">Category</th>
                   <th className="px-3.5 py-2.5 font-semibold">Route</th>
-                  <th className="px-3.5 py-2.5 font-semibold">ETA (Demo)</th>
+                  <th className="px-3.5 py-2.5 font-semibold">ETA (Sim)</th>
                   <th className="px-3.5 py-2.5 font-semibold">Status</th>
                   <th className="px-3.5 py-2.5 text-right font-semibold">Controls</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {emergencies.map((emg) => {
+                {emergencies.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-xs text-slate-500">
+                      Waiting for live data — no emergency dispatch records logged yet. Trigger a
+                      priority drill above to test corridor preemption in the 3D simulation.
+                    </td>
+                  </tr>
+                ) : (
+                  emergencies.map((emg) => {
                   const cat: EmergencyCategory =
                     emg.category ??
                     (emg.unitType === 'Fire Tender'
@@ -1014,7 +1021,8 @@ export function EmergencyPage({
                       </td>
                     </tr>
                   );
-                })}
+                })
+                )}
               </tbody>
             </table>
           </div>

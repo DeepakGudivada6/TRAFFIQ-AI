@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CinematicIntro } from './components/intro/CinematicIntro';
 import { ControlShell } from './components/layout/ControlShell';
+import { LiveEmptyState } from './components/ui/LiveEmptyState';
 import { ToastNotice } from './components/ui/ToastNotice';
 import {
   TrafficSimulationProvider,
@@ -12,7 +13,6 @@ import { OverviewPage } from './pages/OverviewPage';
 import { MonitoringPage } from './pages/MonitoringPage';
 import { Simulation3DPage } from './pages/Simulation3DPage';
 import { ComparisonPage } from './pages/ComparisonPage';
-import { DetectionPage } from './pages/DetectionPage';
 import { ViolationsPage } from './pages/ViolationsPage';
 import { ChallanDemoPage } from './pages/ChallanDemoPage';
 import { EmergencyPage } from './pages/EmergencyPage';
@@ -38,10 +38,6 @@ import {
   updateEmergencyStatus,
   updateViolationStatus,
 } from './services/api';
-import {
-  INITIAL_OPERATORS,
-  INITIAL_ROUTES,
-} from './data/demoData';
 import type {
   AdminOperator,
   AppSettings,
@@ -106,7 +102,6 @@ const VALID_PAGES = new Set<NavPageId>([
   'monitoring',
   'simulation',
   'comparison',
-  'detection',
   'violations',
   'challan',
   'emergency',
@@ -189,6 +184,7 @@ function AppShell({
   }, [activePage, setMusicSuppressed]);
 
   const [loading, setLoading] = useState(true);
+  const [backendConnected, setBackendConnected] = useState(true);
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [cameras, setCameras] = useState<CameraFeed[]>([]);
   const camerasRef = useRef<CameraFeed[]>([]);
@@ -196,10 +192,10 @@ function AppShell({
   const [violations, setViolations] = useState<ViolationRecord[]>([]);
   const [demoChallans, setDemoChallans] = useState<DemoChallanRecord[]>([]);
   const [emergencies, setEmergencies] = useState<EmergencyCorridor[]>([]);
-  const [routes, setRoutes] = useState<SmartRoute[]>(INITIAL_ROUTES);
-  const [operators, setOperators] = useState<AdminOperator[]>(INITIAL_OPERATORS);
+  const [routes, setRoutes] = useState<SmartRoute[]>([]);
+  const [operators, setOperators] = useState<AdminOperator[]>([]);
 
-  const [selectedCameraId, setSelectedCameraId] = useState('cam-vja-01');
+  const [selectedCameraId, setSelectedCameraId] = useState('');
   const [challanViolationId, setChallanViolationId] = useState<string | undefined>(undefined);
   const [cvImport, setCvImport] = useState<CvToSimPayload | null>(null);
   const [simClock, setSimClock] = useState(() => formatClockTime(new Date()));
@@ -238,6 +234,7 @@ function AppShell({
         fetchRoutes(),
         fetchOperators(),
       ]);
+      setBackendConnected(true);
       setOverview(ov);
       setCameras(ov.cameras);
       setViolations(vios);
@@ -245,7 +242,17 @@ function AppShell({
       setEmergencies(emgs);
       setRoutes(rts);
       setOperators(ops);
-      if (ov.featuredCameraId) setSelectedCameraId(ov.featuredCameraId);
+      setSelectedCameraId(ov.featuredCameraId ?? '');
+    } catch {
+      setBackendConnected(false);
+      setOverview(null);
+      setCameras([]);
+      setViolations([]);
+      setDemoChallans([]);
+      setEmergencies([]);
+      setRoutes([]);
+      setOperators([]);
+      setSelectedCameraId('');
     } finally {
       setLoading(false);
     }
@@ -255,11 +262,11 @@ function AppShell({
     void loadAll();
   }, [loadAll]);
 
-  // Live simulated clock & optional signal countdown progression
+  // Live clock; only cycle synthetic camera timers when explicitly running in DEMO mode
   useEffect(() => {
     const interval = window.setInterval(() => {
       setSimClock(formatClockTime(new Date()));
-      if (!settings.autoCycleSignals) return;
+      if (!settings.autoCycleSignals || overview?.mode !== 'DEMO') return;
       setCameras((prev) =>
         prev.map((cam) => {
           if (cam.status !== 'Active') return cam;
@@ -276,7 +283,7 @@ function AppShell({
       );
     }, 1000);
     return () => clearInterval(interval);
-  }, [settings.autoCycleSignals]);
+  }, [settings.autoCycleSignals, overview?.mode]);
 
   const handleCycleSignal = async (cam: CameraFeed) => {
     const next = nextSignalPhase(cam.signalPhase);
@@ -388,7 +395,7 @@ function AppShell({
     try {
       const updated = await updateViolationStatus(id, reviewStatus, meta);
       setViolations((prev) => prev.map((v) => (v.id === id ? updated : v)));
-      notify(`Demo violation marked "${reviewStatus}".`, 'success');
+      notify(`Violation event marked "${reviewStatus}".`, 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to update review status.');
     }
@@ -406,9 +413,9 @@ function AppShell({
     try {
       const created = await createViolationEvent(payload);
       setViolations((prev) => [created, ...prev]);
-      notify(`Recorded ${created.referenceCode} as Pending Review (DEMO DATA).`, 'success');
+      notify(`Logged ${created.referenceCode} as Pending Review.`, 'success');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not record demo violation event.');
+      notify(err instanceof Error ? err.message : 'Could not log violation event.');
     }
   };
 
@@ -420,7 +427,7 @@ function AppShell({
     try {
       const res = await createDemoChallan(payload);
       if (res.existing) {
-        notify(`Opened existing demo challan ${res.challan.challanId}.`, 'info');
+        notify(`Opened existing draft ${res.challan.challanId}.`, 'info');
       } else {
         setDemoChallans((prev) => [res.challan, ...prev]);
         if (res.violation) {
@@ -428,11 +435,11 @@ function AppShell({
             prev.map((v) => (v.id === res.violation!.id ? res.violation! : v)),
           );
         }
-        notify(`Created demo challan draft ${res.challan.challanId} (DEMO ONLY).`, 'success');
+        notify(`Created local challan draft ${res.challan.challanId}.`, 'success');
       }
       return res.challan;
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not create demo challan draft.');
+      notify(err instanceof Error ? err.message : 'Could not create challan draft.');
       return null;
     }
   };
@@ -504,7 +511,7 @@ function AppShell({
   };
 
   const renderPage = () => {
-    if (loading || !overview) {
+    if (loading) {
       return (
         <div className="space-y-5" aria-busy="true" aria-label="Loading control center">
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
@@ -520,11 +527,30 @@ function AppShell({
       );
     }
 
+    if (!overview && activePage === 'overview') {
+      return (
+        <LiveEmptyState
+          variant="disconnected"
+          title="Live Backend Not Connected"
+          description="Unable to reach the TRAFFIQ AI server API (/api/overview). No fabricated traffic figures are shown."
+          action={
+            <button
+              type="button"
+              onClick={() => void loadAll()}
+              className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+            >
+              Retry Connection
+            </button>
+          }
+        />
+      );
+    }
+
     switch (activePage) {
       case 'overview':
         return (
           <OverviewPage
-            data={overview}
+            data={overview!}
             cameras={cameras}
             selectedCameraId={selectedCameraId}
             onSelectCamera={setSelectedCameraId}
@@ -571,23 +597,6 @@ function AppShell({
           <ComparisonPage
             onNotify={notify}
             onOpen3DSimulation={() => navigate('simulation')}
-          />
-        );
-      case 'detection':
-        return (
-          <DetectionPage
-            cameras={cameras}
-            onNotify={notify}
-            onSendToSimulation={(payload) => {
-              setCvImport(payload);
-              navigate('simulation');
-              notify(
-                `Imported ${payload.vehicleArrivalRatePerMin} veh/min & ${Math.round(
-                  payload.densityMultiplier * 100,
-                )}% density from ${payload.sourceLabel} into 3D Simulation.`,
-                'success',
-              );
-            }}
           />
         );
       case 'violations':
@@ -674,6 +683,8 @@ function AppShell({
         onReplayIntro={() => setShowIntro(true)}
         showNoticeBanner={settings.showDataSourceNotice}
         simClockLabel={simClock}
+        backendConnected={backendConnected}
+        dataMode={overview?.mode ?? 'LIVE'}
       >
         <AnimatePresence mode="wait">
           <motion.div

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { ArrowRight, Film, Pause, Play, Siren, Trash2, Upload } from 'lucide-react';
 import { CameraViewport } from '../components/ui/CameraViewport';
+import { LiveEmptyState } from '../components/ui/LiveEmptyState';
 import { useTrafficSimulation } from '../context/TrafficSimulationContext';
 import type { CameraFeed, NavPageId } from '../types/traffic';
 import { congestionColorClass, signalColorClass } from '../utils/formatters';
@@ -54,6 +55,7 @@ export function MonitoringPage({
 
   const selectedCamera =
     cameras.find((c) => c.id === selectedCameraId) ?? filteredCameras[0] ?? cameras[0];
+  const hasDemoBoxes = useMemo(() => cameras.some((c) => c.demoBoxes.length > 0), [cameras]);
 
   const handleVideoUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -199,7 +201,7 @@ export function MonitoringPage({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {mode === 'cameras' ? 'Simulated Camera Feeds' : 'Uploaded Video Player'}
+                {mode === 'cameras' ? 'Camera Feeds' : 'Uploaded Video Player'}
               </button>
             ))}
           </div>
@@ -248,17 +250,19 @@ export function MonitoringPage({
             <span>{sim.runState === 'running' ? 'Live Engine: Running' : 'Live Engine: Paused'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowDemoBoxes((v) => !v)}
-            className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              showDemoBoxes
-                ? 'border-teal-600/35 bg-teal-50 text-teal-800'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            {showDemoBoxes ? 'Hide Demo Boxes' : 'Demo Boxes'}
-          </button>
+          {hasDemoBoxes && (
+            <button
+              type="button"
+              onClick={() => setShowDemoBoxes((v) => !v)}
+              className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                showDemoBoxes
+                  ? 'border-teal-600/35 bg-teal-50 text-teal-800'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {showDemoBoxes ? 'Hide Detection Boxes' : 'Show Detection Boxes'}
+            </button>
+          )}
 
           <input
             ref={fileInputRef}
@@ -362,7 +366,13 @@ export function MonitoringPage({
                     </div>
                     <div className="flex justify-between">
                       <dt className="text-slate-500">Source label</dt>
-                      <dd className="font-medium text-teal-700">SIMULATED reference scene</dd>
+                      <dd className="font-medium text-teal-700">
+                        {selectedCamera.dataSource === 'LIVE'
+                          ? 'Live Stream'
+                          : selectedCamera.dataSource === 'AWAITING_FEED'
+                            ? 'Waiting for Live Data'
+                            : 'Reference Scene'}
+                      </dd>
                     </div>
                     <div className="flex justify-between">
                       <dt className="text-slate-500">Traffic density</dt>
@@ -419,7 +429,33 @@ export function MonitoringPage({
               <span className="text-xs text-slate-500">Select any panel to inspect details</span>
             </div>
 
-            {filteredCameras.length === 0 ? (
+            {cameras.length === 0 ? (
+              <LiveEmptyState
+                variant="waiting"
+                title="Waiting for Live Data — No CCTV Feeds Connected"
+                description="No live camera nodes are connected in this environment. You can register camera metadata in Administration, play a local MP4 using the Uploaded Video Player tab, or inspect the interactive 3D Traffic Simulation."
+                action={
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    {onNavigate && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('administration')}
+                        className="rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                      >
+                        Register Camera Node
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setViewSource('upload')}
+                      className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Open Local Video Player
+                    </button>
+                  </div>
+                }
+              />
+            ) : filteredCameras.length === 0 ? (
               <div className="panel-surface rounded-xl p-10 text-center text-sm text-slate-500">
                 No cameras match the selected filters.
               </div>

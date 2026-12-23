@@ -51,11 +51,11 @@ export function AdministrationPage({
     <div className="space-y-6">
       <div>
         <h2 className="font-display text-lg font-bold text-slate-900">
-          Intersection & camera registry (demo)
+          Intersection &amp; camera registry
         </h2>
         <p className="mt-1 text-xs text-slate-500">
-          Add simulated camera nodes or switch signal timing modes in the in-memory demonstration
-          backend.
+          Register camera nodes or update signal timing plans. Nodes show standby until connected
+          to an authorized live feed.
         </p>
       </div>
 
@@ -122,6 +122,13 @@ export function AdministrationPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {cameras.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                    No cameras registered yet. Add an intersection node above to begin.
+                  </td>
+                </tr>
+              )}
               {cameras.map((cam) => (
                 <tr key={cam.id} className="hover:bg-[#F7F9FC]">
                   <td className="px-4 py-3 font-mono font-semibold text-teal-700 whitespace-nowrap">
@@ -171,10 +178,10 @@ export function AdministrationPage({
       <div className="panel-surface overflow-hidden rounded-xl">
         <div className="border-b border-slate-200 px-5 py-3.5">
           <h3 className="font-display text-sm font-bold text-slate-900">
-            Demo control-room roles
+            Control-room roles &amp; operators
           </h3>
           <p className="text-[11px] text-slate-500">
-            Illustrative operator roles (fictional names, no real accounts or credentials)
+            No external authentication directory or government accounts are connected.
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -189,6 +196,13 @@ export function AdministrationPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {operators.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                    Waiting for live data — no operators configured yet.
+                  </td>
+                </tr>
+              )}
               {operators.map((op) => (
                 <tr key={op.id} className="hover:bg-[#F7F9FC]">
                   <td className="px-4 py-2.5 font-semibold text-slate-900">{op.name}</td>

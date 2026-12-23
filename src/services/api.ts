@@ -1,12 +1,3 @@
-import {
-  INITIAL_ALERTS,
-  INITIAL_CAMERAS,
-  INITIAL_EMERGENCIES,
-  INITIAL_HOURLY_FLOW,
-  INITIAL_OPERATORS,
-  INITIAL_ROUTES,
-  INITIAL_VIOLATIONS,
-} from '../data/demoData';
 import type {
   AdminOperator,
   CameraFeed,
@@ -22,7 +13,6 @@ import type {
   ViolationReviewStatus,
 } from '../types/traffic';
 import type { AnalyticsRunConfig, StoredSimulationSession } from '../types/analytics';
-import { DEMO_VEHICLE_REGISTRY, INITIAL_DEMO_CHALLANS } from '../data/demoVehicleRegistry';
 
 async function safeJson<T>(url: string, init?: RequestInit, fallback?: () => T): Promise<T> {
   try {
@@ -46,48 +36,11 @@ async function safeJson<T>(url: string, init?: RequestInit, fallback?: () => T):
 }
 
 export function fetchOverview(): Promise<OverviewPayload> {
-  return safeJson<OverviewPayload>('/api/overview', undefined, () => {
-    const active = INITIAL_CAMERAS.filter((c) => c.status === 'Active');
-    const avgDensity = Math.round(
-      active.reduce((a, b) => a + b.densityPercent, 0) / Math.max(1, active.length),
-    );
-    return {
-      dataSource: 'SIMULATED_DEMO',
-      generatedAt: new Date().toISOString(),
-      summary: {
-        totalVehiclesPerHour: active.reduce((a, b) => a + b.vehicleCountHour, 0),
-        activeCameras: active.length,
-        totalCameras: INITIAL_CAMERAS.length,
-        avgWaitTimeSec: Math.round(
-          active.reduce((a, b) => a + b.avgWaitSec, 0) / Math.max(1, active.length),
-        ),
-        avgDensityPercent: avgDensity,
-        activeAlertsCount: INITIAL_ALERTS.filter((a) => a.status !== 'Resolved').length,
-        congestionStatus: avgDensity >= 80 ? 'Congested' : avgDensity >= 60 ? 'Heavy' : avgDensity >= 45 ? 'Moderate' : 'Smooth',
-        adaptiveDelayReductionPct: 0,
-      },
-      breakdown: active.reduce(
-        (acc, c) => ({
-          cars: acc.cars + c.breakdown.cars,
-          motorcycles: acc.motorcycles + c.breakdown.motorcycles,
-          autoRickshaws: acc.autoRickshaws + c.breakdown.autoRickshaws,
-          buses: acc.buses + c.breakdown.buses,
-          trucks: acc.trucks + c.breakdown.trucks,
-        }),
-        { cars: 0, motorcycles: 0, autoRickshaws: 0, buses: 0, trucks: 0 },
-      ),
-      hourlyFlow: INITIAL_HOURLY_FLOW,
-      alerts: INITIAL_ALERTS,
-      featuredCameraId: INITIAL_CAMERAS[0].id,
-      cameras: INITIAL_CAMERAS,
-    };
-  });
+  return safeJson<OverviewPayload>('/api/overview');
 }
 
 export async function fetchCameras(): Promise<CameraFeed[]> {
-  const data = await safeJson<{ cameras: CameraFeed[] }>('/api/cameras', undefined, () => ({
-    cameras: INITIAL_CAMERAS,
-  }));
+  const data = await safeJson<{ cameras: CameraFeed[] }>('/api/cameras');
   return data.cameras;
 }
 
@@ -116,18 +69,12 @@ export async function updateCamera(
 }
 
 export async function fetchDemoRegistry(): Promise<DemoVehicleRecord[]> {
-  const data = await safeJson<{ vehicles: DemoVehicleRecord[] }>(
-    '/api/demo-registry',
-    undefined,
-    () => ({ vehicles: DEMO_VEHICLE_REGISTRY }),
-  );
+  const data = await safeJson<{ vehicles: DemoVehicleRecord[] }>('/api/demo-registry');
   return data.vehicles;
 }
 
 export async function fetchViolations(): Promise<ViolationRecord[]> {
-  const data = await safeJson<{ violations: ViolationRecord[] }>('/api/violations', undefined, () => ({
-    violations: INITIAL_VIOLATIONS,
-  }));
+  const data = await safeJson<{ violations: ViolationRecord[] }>('/api/violations');
   return data.violations;
 }
 
@@ -177,11 +124,7 @@ export async function updateViolationStatus(
 }
 
 export async function fetchDemoChallans(): Promise<DemoChallanRecord[]> {
-  const data = await safeJson<{ challans: DemoChallanRecord[] }>(
-    '/api/challans',
-    undefined,
-    () => ({ challans: INITIAL_DEMO_CHALLANS }),
-  );
+  const data = await safeJson<{ challans: DemoChallanRecord[] }>('/api/challans');
   return data.challans;
 }
 
@@ -225,11 +168,7 @@ export async function updateDemoChallanStatus(
 }
 
 export async function fetchEmergencies(): Promise<EmergencyCorridor[]> {
-  const data = await safeJson<{ emergencies: EmergencyCorridor[] }>(
-    '/api/emergencies',
-    undefined,
-    () => ({ emergencies: INITIAL_EMERGENCIES }),
-  );
+  const data = await safeJson<{ emergencies: EmergencyCorridor[] }>('/api/emergencies');
   return data.emergencies;
 }
 
@@ -269,17 +208,12 @@ export async function updateEmergencyStatus(
 }
 
 export async function fetchRoutes(): Promise<SmartRoute[]> {
-  const data = await safeJson<{ routes: SmartRoute[] }>('/api/routes', undefined, () => ({
-    routes: INITIAL_ROUTES,
-  }));
+  const data = await safeJson<{ routes: SmartRoute[] }>('/api/routes');
   return data.routes;
 }
 
 export async function fetchAnalytics(): Promise<{ hourlyFlow: HourlyFlowPoint[]; cameras: CameraFeed[] }> {
-  return safeJson('/api/analytics', undefined, () => ({
-    hourlyFlow: INITIAL_HOURLY_FLOW,
-    cameras: INITIAL_CAMERAS,
-  }));
+  return safeJson('/api/analytics');
 }
 
 export interface AnalyticsSessionsResponse {
@@ -332,14 +266,12 @@ export async function deleteAnalyticsSession(sessionId: string): Promise<void> {
 }
 
 export async function fetchOperators(): Promise<AdminOperator[]> {
-  const data = await safeJson<{ operators: AdminOperator[] }>('/api/operators', undefined, () => ({
-    operators: INITIAL_OPERATORS,
-  }));
+  const data = await safeJson<{ operators: AdminOperator[] }>('/api/operators');
   return data.operators;
 }
 
 export async function resetDemoData(): Promise<void> {
-  await safeJson('/api/reset', { method: 'POST' }, () => ({ ok: true }));
+  await safeJson('/api/reset', { method: 'POST' });
 }
 
 export interface AiStatusResponse {

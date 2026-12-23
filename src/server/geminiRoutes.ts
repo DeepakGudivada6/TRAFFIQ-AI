@@ -109,8 +109,9 @@ export function registerGeminiRoutes(
         model: GEMINI_MODEL,
         system_instruction:
           'You are the Chief Intelligent Transportation Systems (ITS) Advisor for TRAFFIQ AI, an Indian smart-city adaptive traffic management control center. ' +
-          'Analyze ONLY the provided simulated corridor telemetry and return crisp, realistic, actionable engineering insights suitable for city traffic engineers and hackathon judges. ' +
-          'Never invent camera IDs, real government agencies, or unverified statistics. Keep every field concise (1-2 sharp sentences per string, 3 short action bullets).',
+          'Analyze ONLY the provided telemetry and return crisp, realistic, actionable engineering insights. ' +
+          'If no live camera, violation, or emergency feeds are connected yet, state that honestly and focus on deployment readiness and simulation testing. ' +
+          'Never invent camera IDs, real government agencies, CCTV connections, or unverified statistics. Keep every field concise (1-2 sharp sentences per string, 3 short action bullets).',
         input: `Generate a structured executive traffic briefing from this live corridor telemetry:\n${combinedContext}`,
         store: false,
         generation_config: {
@@ -199,8 +200,8 @@ export function registerGeminiRoutes(
         model: GEMINI_MODEL,
         system_instruction:
           'You are the TRAFFIQ AI Operations Advisor for an Indian smart-city adaptive traffic control center. ' +
-          'Answer the operator concisely in 2-5 crisp sentences grounded strictly in the provided synthetic corridor metrics and standard traffic engineering principles (left-hand traffic, min/max green, all-red clearance, pedestrian interlocks, emergency preemption). ' +
-          'Acknowledge honestly when data is simulated demonstration telemetry.',
+          'Answer the operator concisely in 2-5 crisp sentences grounded strictly in the provided metrics and standard traffic engineering principles (left-hand traffic, min/max green, all-red clearance, pedestrian interlocks, emergency preemption). ' +
+          'Clearly acknowledge when live camera feeds or government databases (Vahan/Parivahan) are not connected and distinguish simulation engine data from live traffic feeds.',
         input: `Live corridor context:\n${JSON.stringify({ serverSnapshot, clientSimulation: clientContext })}\n\nOperator question: ${question}`,
         store: false,
         generation_config: {

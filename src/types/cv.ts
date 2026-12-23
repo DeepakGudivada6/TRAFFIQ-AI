@@ -11,6 +11,7 @@ export interface OfficialModelInfo {
 export interface CvServiceStatus {
   serviceOnline: boolean;
   ready: boolean;
+  demoMode?: boolean;
   serviceConfigured?: boolean;
   statusLabel?: string;
   serviceUrl?: string;

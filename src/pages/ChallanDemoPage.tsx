@@ -9,6 +9,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import { LiveEmptyState } from '../components/ui/LiveEmptyState';
 import { DEMO_PRIVACY_DISCLAIMER, lookupDemoVehicle } from '../data/demoVehicleRegistry';
 import type { DemoChallanRecord, ViolationRecord } from '../types/traffic';
 
@@ -197,17 +198,16 @@ export function ChallanDemoPage({
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
           <div className="space-y-0.5">
             <div className="font-semibold">
-              DEMO DATA ONLY — No Real Challans Issued · No Government Database Connectivity
+              No Real Challans Issued — No Government Database Connectivity
             </div>
             <p className="text-[11px] leading-relaxed text-amber-900/90">
-              {DEMO_PRIVACY_DISCLAIMER} Only events manually marked{' '}
-              <span className="font-semibold">Verified Demo</span> by an authorized officer can
-              generate a demonstration challan record.
+              {DEMO_PRIVACY_DISCLAIMER} Only events manually verified by an authorized reviewer can
+              generate a local draft record.
             </p>
           </div>
         </div>
         <span className="rounded-md border border-amber-300 bg-white px-2.5 py-1 font-mono text-[10px] font-bold tracking-wide text-amber-900">
-          DEMO CHALLAN REGISTER
+          {demoChallans.length === 0 ? 'WAITING FOR LIVE DATA' : 'LOCAL DRAFT REGISTER'}
         </span>
       </div>
 
@@ -215,10 +215,11 @@ export function ChallanDemoPage({
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-lg font-bold text-slate-900">
-            Demonstration challan records
+            Challan draft records
           </h2>
           <p className="text-xs text-slate-500">
-            Manage fictional draft notices generated exclusively from human-verified events.
+            Manage draft notices generated exclusively from human-verified events. Not connected to
+            Vahan, Parivahan, or real enforcement systems.
           </p>
         </div>
 
@@ -252,8 +253,13 @@ export function ChallanDemoPage({
             <tbody className="divide-y divide-slate-100">
               {demoChallans.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
-                    No demonstration challan records yet. Create one from a manually verified event below.
+                  <td colSpan={8} className="p-4">
+                    <LiveEmptyState
+                      compact
+                      variant="waiting"
+                      title="Waiting for Live Data — No Challan Records"
+                      description="No challan drafts exist yet. Real records are never fabricated; only manually verified violation events can generate a draft below."
+                    />
                   </td>
                 </tr>
               ) : (
@@ -538,9 +544,11 @@ export function ChallanDemoPage({
               </div>
             </div>
           ) : (
-            <div className="panel-surface rounded-xl p-10 text-center text-xs text-slate-500">
-              Select a demonstration challan record above or create a draft from a verified event.
-            </div>
+            <LiveEmptyState
+              variant="waiting"
+              title="No Challan Draft Selected"
+              description="Once an event is manually verified in Traffic Violations, you can prepare and preview a local draft notice here. No real enforcement or government database write occurs."
+            />
           )}
         </div>
       </div>

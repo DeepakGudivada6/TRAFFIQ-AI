@@ -34,7 +34,7 @@ export function ReportsPage({ cameras, violations, onNotify }: ReportsPageProps)
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      onNotify('Exporting synthetic violations log as CSV.', 'success');
+      onNotify('Exporting violations log as CSV.', 'success');
       return;
     }
     if (!session) return;
@@ -60,7 +60,7 @@ export function ReportsPage({ cameras, violations, onNotify }: ReportsPageProps)
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      onNotify('Exporting synthetic violations log as JSON.', 'success');
+      onNotify('Exporting violations log as JSON.', 'success');
       return;
     }
     if (!session) return;
@@ -192,8 +192,11 @@ export function ReportsPage({ cameras, violations, onNotify }: ReportsPageProps)
             },
             {
               id: 'violations',
-              title: 'Synthetic Violation Log',
-              desc: `${violations.length} fictional DEMO-only records pending or verified by human review.`,
+              title: 'Violation Review Log',
+              desc:
+                violations.length === 0
+                  ? 'Waiting for live data — 0 logged records.'
+                  : `${violations.length} local records pending or verified by human review.`,
             },
           ] as const
         ).map((opt) => {
@@ -378,18 +381,26 @@ export function ReportsPage({ cameras, violations, onNotify }: ReportsPageProps)
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {violations.map((v) => (
-                  <tr key={v.id} className="hover:bg-[#F7F9FC]">
-                    <td className="px-4 py-2.5 font-mono font-semibold text-slate-900">{v.referenceCode}</td>
-                    <td className="px-4 py-2.5 font-mono text-slate-600">{v.demoVehicleId}</td>
-                    <td className="px-4 py-2.5 text-slate-800">{v.type}</td>
-                    <td className="px-4 py-2.5 text-slate-600">{v.city}</td>
-                    <td className="px-4 py-2.5 text-slate-600">{v.reviewStatus}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                      ₹{v.suggestedFineInr.toLocaleString('en-IN')}
+                {violations.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-xs text-slate-500">
+                      Waiting for live data — no violation records available to export.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  violations.map((v) => (
+                    <tr key={v.id} className="hover:bg-[#F7F9FC]">
+                      <td className="px-4 py-2.5 font-mono font-semibold text-slate-900">{v.referenceCode}</td>
+                      <td className="px-4 py-2.5 font-mono text-slate-600">{v.demoVehicleId}</td>
+                      <td className="px-4 py-2.5 text-slate-800">{v.type}</td>
+                      <td className="px-4 py-2.5 text-slate-600">{v.city}</td>
+                      <td className="px-4 py-2.5 text-slate-600">{v.reviewStatus}</td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                        ₹{v.suggestedFineInr.toLocaleString('en-IN')}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           )}

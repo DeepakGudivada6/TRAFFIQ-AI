@@ -3,7 +3,6 @@ export type NavPageId =
   | 'monitoring'
   | 'simulation'
   | 'comparison'
-  | 'detection'
   | 'violations'
   | 'challan'
   | 'emergency'
@@ -59,7 +58,7 @@ export interface CameraFeed {
   breakdown: VehicleBreakdown;
   demoBoxes: DetectionBox[];
   lastUpdated: string;
-  dataSource: 'SIMULATED_DEMO';
+  dataSource: 'SIMULATED_DEMO' | 'AWAITING_FEED' | 'LIVE';
 }
 
 export interface TrafficAlert {
@@ -225,7 +224,9 @@ export interface SmartRoute {
 }
 
 export interface OverviewPayload {
-  dataSource: 'SIMULATED_DEMO';
+  dataSource: 'SIMULATED_DEMO' | 'LIVE_BACKEND';
+  mode?: 'LIVE' | 'DEMO';
+  dataAvailable?: boolean;
   generatedAt: string;
   summary: {
     totalVehiclesPerHour: number;
@@ -240,7 +241,7 @@ export interface OverviewPayload {
   breakdown: VehicleBreakdown;
   hourlyFlow: HourlyFlowPoint[];
   alerts: TrafficAlert[];
-  featuredCameraId: string;
+  featuredCameraId: string | null;
   cameras: CameraFeed[];
 }
 

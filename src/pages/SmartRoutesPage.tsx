@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
+import { LiveEmptyState } from '../components/ui/LiveEmptyState';
 import type { CongestionLevel, SmartRoute } from '../types/traffic';
 import { congestionColorClass } from '../utils/formatters';
 
@@ -24,15 +25,34 @@ export function SmartRoutesPage({ routes }: SmartRoutesPageProps) {
   const [selectedId, setSelectedId] = useState(routes[0]?.id ?? '');
   const selected = routes.find((r) => r.id === selectedId) ?? routes[0];
 
+  if (routes.length === 0) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="font-display text-lg font-bold text-slate-900">
+            Smart corridor travel-time monitor
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Displays live corridor travel times and congestion status once authorized telemetry
+            feeds are connected.
+          </p>
+        </div>
+        <LiveEmptyState
+          title="Live Backend Not Connected — Waiting for Corridor Feeds"
+          description="No live corridor telemetry is currently connected. Configure an authorized traffic feed API to populate corridor travel times and alternate routes."
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div>
         <h2 className="font-display text-lg font-bold text-slate-900">
-          Andhra Pradesh corridor travel-time monitor
+          Smart corridor travel-time monitor
         </h2>
         <p className="mt-1 text-xs text-slate-500">
-          Schematic corridor visualization using synthetic travel-time estimates. Select a route
-          to inspect congestion levels and alternate bypass recommendations.
+          Select a route to inspect congestion levels and alternate bypass recommendations.
         </p>
       </div>
 
@@ -40,7 +60,7 @@ export function SmartRoutesPage({ routes }: SmartRoutesPageProps) {
         <div className="panel-surface rounded-xl p-5 xl:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span className="font-display text-sm font-bold text-slate-900">
-              Regional corridor schematic (demo)
+              Regional corridor schematic
             </span>
             <div className="flex items-center gap-3 font-semibold">
               <span className="text-emerald-700">Smooth</span>
@@ -154,7 +174,7 @@ export function SmartRoutesPage({ routes }: SmartRoutesPageProps) {
                 </div>
                 <div className="mt-1 text-slate-600">
                   {selected.savingsMin > 0
-                    ? `Estimated time saved in simulation: ~${selected.savingsMin} min`
+                    ? `Estimated time saved: ~${selected.savingsMin} min`
                     : 'Primary corridor currently shows lowest delay.'}
                 </div>
               </div>
@@ -172,7 +192,7 @@ export function SmartRoutesPage({ routes }: SmartRoutesPageProps) {
                 <th className="px-4 py-3 font-semibold">City</th>
                 <th className="px-4 py-3 text-right font-semibold">Distance</th>
                 <th className="px-4 py-3 text-right font-semibold">Normal</th>
-                <th className="px-4 py-3 text-right font-semibold">Current (sim)</th>
+                <th className="px-4 py-3 text-right font-semibold">Current</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 font-semibold">Alternate Route</th>
               </tr>

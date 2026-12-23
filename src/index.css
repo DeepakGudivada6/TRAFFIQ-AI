@@ -223,6 +223,40 @@
   animation: traffiq-eq-pulse 0.9s ease-in-out infinite;
 }
 
+@keyframes traffiq-cv-scan {
+  0% {
+    top: -2px;
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.75;
+  }
+  88% {
+    opacity: 0.75;
+  }
+  100% {
+    top: 100%;
+    opacity: 0;
+  }
+}
+
+.traffiq-cv-scanline {
+  animation: traffiq-cv-scan 4.2s linear infinite;
+}
+
+@keyframes traffiq-box-pulse {
+  0%, 100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.traffiq-box-animated {
+  animation: traffiq-box-pulse 2.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
