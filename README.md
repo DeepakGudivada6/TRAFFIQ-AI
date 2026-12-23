@@ -63,10 +63,9 @@ Actually used in this repository (from `package.json` and `cv_service/requiremen
 - **Reports & Exports:** `jsPDF` + `jspdf-autotable` (PDF reports in browser), CSV & JSON downloads
 - **Backend Server:** Node.js + Express 4 (`tsx server.ts` serves REST APIs and Vite middleware in development)
 - **Persistence:** `data/analytics_sessions.json` for stored simulation sessions; in-memory arrays for demo cameras, violations, challans, and emergency history; browser `localStorage` for UI preferences
-- **Testing:** `tsx` executing 4 deterministic simulation test suites in `src/simulation/__tests__/`
-- **Optional Local CV Backend (`cv_service/`):** Python 3.10/3.11, FastAPI, Uvicorn, OpenCV, NumPy, Ultralytics YOLO, `lapx` (ByteTrack), optional PyTorch CUDA for NVIDIA GPUs
-
-> **Note on `package.json`:** `@google/genai` and `dotenv` are present from the base project template, but the application does **not** call any Gemini API or require any API key.
+- **Testing:** `tsx` executing all **5** deterministic simulation test suites in `src/simulation/__tests__/` (`npm test`)
+- **Optional Local CV Backend (`cv_service/`):** Python 3.10–3.12, FastAPI, Uvicorn, OpenCV, NumPy, Ultralytics YOLO11n, `lapx`/`lap` (ByteTrack), RapidOCR + Tesseract OCR, optional PyTorch CUDA for NVIDIA GPUs (`cv_service/.env` auto-loaded)
+- **Optional Authentication & AI Briefing:** Standalone Google Identity Services OAuth 2.0 (`/api/auth/*`) + signed HttpOnly cookie with optional Demo Operator session in Demo Mode; optional Gemini AI Traffic Briefing (`/api/ai/*`, configurable `GEMINI_MODEL`, default `gemini-2.5-flash`). Neither requires any key to run the core platform.
 
 ---
 
@@ -139,7 +138,7 @@ Then open **http://localhost:3000** in your browser.
 # Run TypeScript type check
 npm run lint
 
-# Run all 4 deterministic simulation test suites
+# Run all 5 deterministic simulation test suites
 npm test
 
 # Build the production frontend bundle
@@ -155,21 +154,23 @@ For full beginner steps (including installing Node.js, fixing PowerShell permiss
 
 ## Optional Environment Variables
 
-**No environment variables or API keys are required to run TRAFFIQ AI.**
-
-If you need custom settings locally, you can pass these optional variables in your terminal before running `npm run dev`:
+Copy `.env.example` to `.env` for local configuration:
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `3000` | Port for the Express web server |
 | `NODE_ENV` | `development` | Set to `production` to serve the built `dist/` bundle |
-| `CV_SERVICE_URL` | `http://127.0.0.1:8001` | Override the URL of the optional local Python OpenCV/YOLO backend |
+| `APP_MODE` | `live` | Set to `demo` to load sample cameras, violations, challans, alerts, emergencies, routes, operators & seeded analytics |
+| `ENABLE_DEMO_DATA` | `false` | Set to `true` to enable synthetic demo data (OR-ed with `APP_MODE=demo`) |
+| `DISABLE_HMR` | `false` | Set to `true` in Google AI Studio; keep `false` locally in VS Code |
+| `CV_SERVICE_URL` | *(unset)* | URL of the optional Python FastAPI OpenCV/YOLO/OCR backend (local example: `http://127.0.0.1:8001`) |
+| `CV_API_KEY` | *(unset)* | Shared secret header (`X-CV-API-Key`) for securing a deployed `cv_service/` |
+| `GEMINI_API_KEY` | *(unset)* | Optional Gemini API key for the AI Traffic Briefing widget (`/api/ai/*`) |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Optional override for the Gemini model used by `/api/ai/*` |
+| `GOOGLE_CLIENT_ID` | *(unset)* | Optional Google Identity Services OAuth 2.0 Web Client ID for real **Sign in with Google** (`/api/auth/*`) |
+| `SESSION_SECRET` | *(auto-generated)* | Secret key for signing HttpOnly auth session cookies (use a long random string in production) |
 
-Example (PowerShell):
-```powershell
-$env:PORT = "3000"
-npm run dev
-```
+> **Demo Operator Sign-In:** When `APP_MODE=demo` and `GOOGLE_CLIENT_ID` is not set, you can click **Sign In → Continue (Demo)** in the header to test signed-in operator workflows immediately without creating any cloud project.
 
 Never commit real secrets, API keys, or `.env` files containing private values to GitHub.
 

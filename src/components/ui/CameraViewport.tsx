@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Camera } from 'lucide-react';
 import { MEDIA_ASSETS } from '../../data/mediaAssets';
 import type { CameraFeed, DetectionBox, VehicleClass } from '../../types/traffic';
@@ -34,6 +34,10 @@ export function CameraViewport({
 }: CameraViewportProps) {
   const [imgError, setImgError] = useState(false);
   const src = MEDIA_ASSETS[camera.imageKey];
+
+  useEffect(() => {
+    setImgError(false);
+  }, [camera.id, src]);
 
   const visibleBoxes = showDemoBoxes
     ? camera.demoBoxes.filter(

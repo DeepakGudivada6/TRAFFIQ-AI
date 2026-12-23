@@ -28,6 +28,13 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parent / ".env")
+except ImportError:
+    pass
+
 from detector import LocalYoloDetector, ModelUnavailableError, get_runtime_status, validate_mp4_magic_bytes
 from jobs import AnalysisJob, JobManager
 from violations import analyze_video_violations, resolve_helmet_model_path

@@ -1545,7 +1545,7 @@ export function Simulation3DPage({
           <div className="pointer-events-auto w-full max-w-[1080px] rounded-xl border border-slate-200 bg-white/98 p-3.5 text-xs shadow-xl">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
               <div className="flex flex-wrap items-center gap-1">
-                {(['all', 'signal', 'lane', 'pedestrian', 'emergency', 'volume', 'scenario'] as const).map(
+                {(['all', 'signal', 'lane', 'pedestrian', 'emergency', 'safety', 'volume', 'scenario'] as const).map(
                   (cat) => (
                     <button
                       key={cat}

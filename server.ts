@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { registerGeminiRoutes } from './src/server/geminiRoutes.ts';
+import { registerAuthRoutes } from './src/server/authRoutes.ts';
 import {
   INITIAL_ALERTS,
   INITIAL_CAMERAS,
@@ -338,6 +339,8 @@ async function startServer() {
       timestamp: new Date().toISOString(),
     });
   });
+
+  registerAuthRoutes(app, IS_DEMO_MODE);
 
   app.get('/api/overview', (_req, res) => {
     res.json(buildOverview());
@@ -700,6 +703,10 @@ async function startServer() {
     const nextStatus = req.body?.status;
     if (nextStatus !== 'DEMO_DRAFT' && nextStatus !== 'DEMO_ISSUED' && nextStatus !== 'DEMO_CANCELLED') {
       res.status(400).json({ error: 'Invalid demo challan status.' });
+      return;
+    }
+    if (demoChallans[idx].status === 'DEMO_CANCELLED' && nextStatus === 'DEMO_ISSUED') {
+      res.status(409).json({ error: 'Cancelled demo challans cannot be re-issued.' });
       return;
     }
     demoChallans[idx] = { ...demoChallans[idx], status: nextStatus };

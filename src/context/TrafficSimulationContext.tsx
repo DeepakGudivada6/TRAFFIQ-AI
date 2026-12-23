@@ -270,7 +270,7 @@ export function TrafficSimulationProvider({
 
   const setDensity = useCallback(
     (multiplier: number) => {
-      const clamped = Math.min(1.8, Math.max(0.5, multiplier));
+      const clamped = Math.min(1.8, Math.max(0.4, multiplier));
       setDensityState(clamped);
       setVolumeLevelState('custom');
       engine.updateConfig({ densityMultiplier: clamped });

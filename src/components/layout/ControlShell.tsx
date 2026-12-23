@@ -8,6 +8,7 @@ import {
   Camera,
   FileText,
   LayoutDashboard,
+  LogIn,
   Menu,
   Pause,
   Play,
@@ -19,11 +20,13 @@ import {
   Settings,
   ShieldAlert,
   Siren,
+  User,
   Users,
   X,
 } from 'lucide-react';
 import type { NavPageId } from '../../types/traffic';
 import { useTrafficSimulation } from '../../context/TrafficSimulationContext';
+import { useAuth } from '../../context/AuthContext';
 import { SoundMixerBar } from '../ui/SoundMixerBar';
 
 export interface NavItem {
@@ -78,6 +81,7 @@ export function ControlShell({
 }: ControlShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const sim = useTrafficSimulation();
+  const auth = useAuth();
 
   const currentItem = NAV_ITEMS.find((i) => i.id === activePage) ?? NAV_ITEMS[0];
 
@@ -288,6 +292,33 @@ export function ControlShell({
               <span className="font-mono tabular-nums text-slate-700">{simClockLabel} IST</span>
             </div>
             <SoundMixerBar variant="header" showMusicToggle showQuickSteps={false} />
+            <button
+              type="button"
+              data-sound="hover-only"
+              onClick={auth.openModal}
+              title={auth.user ? `Signed in as ${auth.user.name}` : 'Sign in with Google or Demo Operator'}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                auth.user
+                  ? 'border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-teal-500/40 hover:text-teal-700'
+              }`}
+            >
+              {auth.user?.picture ? (
+                <img
+                  src={auth.user.picture}
+                  alt={auth.user.name}
+                  className="h-4 w-4 rounded-full object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              ) : auth.user ? (
+                <User className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+              ) : (
+                <LogIn className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              )}
+              <span className="hidden xl:inline">
+                {auth.user ? auth.user.name.split(' ')[0] : 'Sign In'}
+              </span>
+            </button>
             <button
               type="button"
               data-sound="hover-only"

@@ -505,20 +505,32 @@ export function ChallanDemoPage({
                   <div className="no-print flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-medium text-slate-500">Demo status:</span>
-                      {(['DEMO_DRAFT', 'DEMO_ISSUED', 'DEMO_CANCELLED'] as const).map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => void onUpdateChallanStatus(activeChallan.challanId, st)}
-                          className={`rounded-lg border px-2.5 py-1.5 font-mono text-[10px] font-bold transition-colors cursor-pointer ${
-                            activeChallan.status === st
-                              ? 'border-teal-600 bg-teal-600 text-white'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          {st}
-                        </button>
-                      ))}
+                      {(['DEMO_DRAFT', 'DEMO_ISSUED', 'DEMO_CANCELLED'] as const).map((st) => {
+                        const blocked =
+                          activeChallan.status === 'DEMO_CANCELLED' && st === 'DEMO_ISSUED';
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            disabled={blocked}
+                            title={
+                              blocked
+                                ? 'Cancelled demo challans cannot be re-issued.'
+                                : undefined
+                            }
+                            onClick={() => void onUpdateChallanStatus(activeChallan.challanId, st)}
+                            className={`rounded-lg border px-2.5 py-1.5 font-mono text-[10px] font-bold transition-colors ${
+                              activeChallan.status === st
+                                ? 'border-teal-600 bg-teal-600 text-white cursor-pointer'
+                                : blocked
+                                  ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer'
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">

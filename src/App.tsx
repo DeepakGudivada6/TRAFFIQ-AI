@@ -4,6 +4,8 @@ import { CinematicIntro } from './components/intro/CinematicIntro';
 import { ControlShell } from './components/layout/ControlShell';
 import { LiveEmptyState } from './components/ui/LiveEmptyState';
 import { ToastNotice } from './components/ui/ToastNotice';
+import { AuthModal } from './components/ui/AuthModal';
+import { AuthProvider } from './context/AuthContext';
 import {
   TrafficSimulationProvider,
   useTrafficSimulation,
@@ -727,6 +729,8 @@ function AppShell({
         tone={toast?.tone}
         onDismiss={() => setToast(null)}
       />
+
+      <AuthModal onNotify={notify} />
     </>
   );
 }
@@ -767,23 +771,25 @@ export default function App() {
   }, []);
 
   return (
-    <SoundProvider
-      enabled={settings.soundEnabled !== false}
-      onChangeEnabled={handleSoundEnabledChange}
-      volume={settings.soundVolume ?? 0.85}
-      onChangeVolume={handleSoundVolumeChange}
-      sirensEnabled={settings.sirensEnabled !== false}
-      onChangeSirensEnabled={handleSirensEnabledChange}
-      musicEnabled={settings.musicEnabled !== false}
-      onChangeMusicEnabled={handleMusicEnabledChange}
-      musicVolume={settings.musicVolume ?? 0.45}
-      onChangeMusicVolume={handleMusicVolumeChange}
-      musicTheme={settings.musicTheme ?? 'horizon'}
-      onChangeMusicTheme={handleMusicThemeChange}
-    >
-      <TrafficSimulationProvider defaultSpeedMultiplier={settings.simulationSpeedMultiplier}>
-        <AppShell settings={settings} onSettingsChange={setSettings} />
-      </TrafficSimulationProvider>
-    </SoundProvider>
+    <AuthProvider>
+      <SoundProvider
+        enabled={settings.soundEnabled !== false}
+        onChangeEnabled={handleSoundEnabledChange}
+        volume={settings.soundVolume ?? 0.85}
+        onChangeVolume={handleSoundVolumeChange}
+        sirensEnabled={settings.sirensEnabled !== false}
+        onChangeSirensEnabled={handleSirensEnabledChange}
+        musicEnabled={settings.musicEnabled !== false}
+        onChangeMusicEnabled={handleMusicEnabledChange}
+        musicVolume={settings.musicVolume ?? 0.45}
+        onChangeMusicVolume={handleMusicVolumeChange}
+        musicTheme={settings.musicTheme ?? 'horizon'}
+        onChangeMusicTheme={handleMusicThemeChange}
+      >
+        <TrafficSimulationProvider defaultSpeedMultiplier={settings.simulationSpeedMultiplier}>
+          <AppShell settings={settings} onSettingsChange={setSettings} />
+        </TrafficSimulationProvider>
+      </SoundProvider>
+    </AuthProvider>
   );
 }
