@@ -13,6 +13,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { MonitoringPage } from './pages/MonitoringPage';
 import { Simulation3DPage } from './pages/Simulation3DPage';
 import { ComparisonPage } from './pages/ComparisonPage';
+import { DetectionPage } from './pages/DetectionPage';
 import { ViolationsPage } from './pages/ViolationsPage';
 import { ChallanDemoPage } from './pages/ChallanDemoPage';
 import { EmergencyPage } from './pages/EmergencyPage';
@@ -102,6 +103,7 @@ const VALID_PAGES = new Set<NavPageId>([
   'monitoring',
   'simulation',
   'comparison',
+  'detection',
   'violations',
   'challan',
   'emergency',
@@ -597,6 +599,23 @@ function AppShell({
           <ComparisonPage
             onNotify={notify}
             onOpen3DSimulation={() => navigate('simulation')}
+          />
+        );
+      case 'detection':
+        return (
+          <DetectionPage
+            cameras={cameras}
+            onNotify={notify}
+            onSendToSimulation={(payload) => {
+              setCvImport(payload);
+              navigate('simulation');
+              notify(
+                `Imported ${payload.vehicleArrivalRatePerMin} veh/min & ${Math.round(
+                  payload.densityMultiplier * 100,
+                )}% density from ${payload.sourceLabel} into 3D Simulation.`,
+                'success',
+              );
+            }}
           />
         );
       case 'violations':

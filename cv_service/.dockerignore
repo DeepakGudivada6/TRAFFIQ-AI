@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+.env
+models/*.part
+tests/
+*.mp4
+*.jpg
+*.png

@@ -51,6 +51,11 @@ function isCvServiceUrlConfigured(): boolean {
   return Boolean((process.env.CV_SERVICE_URL ?? '').trim());
 }
 
+function getCvApiKeyHeaders(): Record<string, string> {
+  const key = (process.env.CV_API_KEY ?? '').trim();
+  return key ? { 'X-CV-API-Key': key } : {};
+}
+
 function getCvServiceBaseUrl(): string {
   const raw = (process.env.CV_SERVICE_URL ?? '').trim();
   if (!raw) return 'http://127.0.0.1:8001';
@@ -63,6 +68,35 @@ function getCvServiceBaseUrl(): string {
   } catch {
     return 'http://127.0.0.1:8001';
   }
+}
+
+const SAFE_JOB_ID_RE = /^[a-f0-9]{12,32}$/;
+const SAFE_PLATE_FILE_RE = /^plate_[0-9]{4}\.jpg$/;
+
+function rewriteCvResultUrls(payload: unknown): unknown {
+  if (!payload || typeof payload !== 'object') return payload;
+  const obj = payload as Record<string, unknown>;
+  const processedVideo = obj.processedVideo as Record<string, unknown> | undefined;
+  if (processedVideo && typeof processedVideo === 'object') {
+    if (typeof processedVideo.url === 'string' && processedVideo.url.startsWith('/jobs/')) {
+      processedVideo.url = `/api/cv${processedVideo.url}`;
+    }
+    if (typeof processedVideo.originalUrl === 'string' && processedVideo.originalUrl.startsWith('/jobs/')) {
+      processedVideo.originalUrl = `/api/cv${processedVideo.originalUrl}`;
+    }
+  }
+  const plateResults = obj.plateResults;
+  if (Array.isArray(plateResults)) {
+    for (const item of plateResults) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.cropUrl === 'string' && rec.cropUrl.startsWith('/jobs/')) {
+          rec.cropUrl = `/api/cv${rec.cropUrl}`;
+        }
+      }
+    }
+  }
+  return obj;
 }
 
 const OFFICIAL_MODELS_FALLBACK = [
@@ -82,7 +116,7 @@ const OFFICIAL_MODELS_FALLBACK = [
   },
   {
     filename: 'yolo11s.pt',
-    label: 'YOLO11s (Higher Accuracy · Best on NVIDIA GPU)',
+    label: 'YOLO11s (Higher Accuracy · Best on GPU/Fast CPU)',
     size: '~18.4 MB',
     url: 'https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11s.pt',
     cli: 'curl -L -o cv_service/models/yolo11s.pt https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11s.pt',
@@ -118,7 +152,8 @@ function resolveSafeSampleVideo(filename: string): string | null {
 async function forwardMp4ToCvService(
   videoBytes: Buffer,
   filename: string,
-  params: { conf: number; lineY: number; sampleFps: number; maxFrames: number },
+  params: { conf: number; lineY: number; sampleFps: number; maxFrames: number; enablePlates?: boolean },
+  endpoint: '/analyze' | '/jobs' = '/analyze',
 ) {
   const baseUrl = getCvServiceBaseUrl();
   const form = new FormData();
@@ -128,12 +163,14 @@ async function forwardMp4ToCvService(
   form.append('line_y', String(params.lineY));
   form.append('sample_fps', String(params.sampleFps));
   form.append('max_frames', String(params.maxFrames));
+  form.append('enable_plates', params.enablePlates === false ? 'false' : 'true');
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 180_000);
+  const timer = setTimeout(() => controller.abort(), endpoint === '/jobs' ? 60_000 : 180_000);
   try {
-    const upstream = await fetch(`${baseUrl}/analyze`, {
+    const upstream = await fetch(`${baseUrl}${endpoint}`, {
       method: 'POST',
+      headers: getCvApiKeyHeaders(),
       body: form,
       signal: controller.signal,
     });
@@ -142,9 +179,9 @@ async function forwardMp4ToCvService(
     try {
       json = JSON.parse(text);
     } catch {
-      json = { error: text || `Local CV service returned HTTP ${upstream.status}` };
+      json = { error: text || `CV backend returned HTTP ${upstream.status}` };
     }
-    return { status: upstream.status, body: json };
+    return { status: upstream.status, body: rewriteCvResultUrls(json) };
   } finally {
     clearTimeout(timer);
   }
@@ -1083,23 +1120,54 @@ async function startServer() {
   });
 
   // -------------------------------------------------------------------------
-  // Local Computer Vision Service Bridge (/api/cv/*)
-  // Connects strictly to the local Python OpenCV + YOLO service (no cloud APIs).
+  // Computer Vision Service Bridge (/api/cv/*)
+  // Connects strictly to the configured Python OpenCV + YOLO backend.
   // Never fabricates detections when the service or weights are unavailable.
   // -------------------------------------------------------------------------
+  app.get('/api/cv/health', async (_req, res) => {
+    const baseUrl = getCvServiceBaseUrl();
+    const serviceConfigured = isCvServiceUrlConfigured();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      const upstream = await fetch(`${baseUrl}/health`, {
+        headers: getCvApiKeyHeaders(),
+        signal: controller.signal,
+      });
+      if (!upstream.ok) {
+        throw new Error(`HTTP ${upstream.status}`);
+      }
+      const data = (await upstream.json()) as Record<string, unknown>;
+      res.json({ ...data, serviceOnline: true, serviceConfigured });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        serviceOnline: false,
+        serviceConfigured,
+        statusLabel: 'Live Backend Not Connected',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   app.get('/api/cv/status', async (_req, res) => {
     const baseUrl = getCvServiceBaseUrl();
     const serviceConfigured = isCvServiceUrlConfigured();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), serviceConfigured ? 2500 : 800);
+    const timer = setTimeout(() => controller.abort(), serviceConfigured ? 3000 : 1200);
     try {
-      const upstream = await fetch(`${baseUrl}/status`, { signal: controller.signal });
+      const upstream = await fetch(`${baseUrl}/status`, {
+        headers: getCvApiKeyHeaders(),
+        signal: controller.signal,
+      });
       if (!upstream.ok) {
         throw new Error(`HTTP ${upstream.status}`);
       }
       const data = (await upstream.json()) as { ready?: boolean };
       res.json({
         ...data,
+        serviceOnline: true,
         demoMode: false,
         serviceUrl: baseUrl,
         serviceConfigured,
@@ -1109,11 +1177,9 @@ async function startServer() {
       res.json({
         serviceOnline: false,
         ready: false,
-        demoMode: !serviceConfigured,
+        demoMode: false,
         serviceConfigured,
-        statusLabel: serviceConfigured
-          ? 'Live Backend Not Connected'
-          : 'Waiting for Live Data (Optional CV_SERVICE_URL)',
+        statusLabel: 'Live Backend Not Connected',
         serviceUrl: baseUrl,
         pythonVersion: null,
         os: null,
@@ -1124,21 +1190,21 @@ async function startServer() {
         torchInstalled: false,
         torchVersion: null,
         trackerAvailable: false,
+        ffmpegAvailable: false,
+        plateModelAvailable: false,
+        plateModelFilename: 'license_plate_detector.pt',
+        ocrAvailable: false,
+        ocrEngine: 'none',
         device: 'cpu',
         cudaAvailable: false,
         gpuName: null,
         gpuMemoryGb: null,
         modelWeightsFound: false,
         modelFilename: 'yolo11n.pt',
-        modelPath: null,
         modelsDir: 'cv_service/models',
-        missingComponents: serviceConfigured
-          ? [
-              'Configured CV_SERVICE_URL is unreachable',
-              'OpenCV / Ultralytics YOLO environment (cv_service/.venv)',
-              'Official YOLO weights (e.g. cv_service/models/yolo11n.pt)',
-            ]
-          : [],
+        missingComponents: [
+          'CV backend is unreachable (Live Backend Not Connected)',
+        ],
         supportedClasses: ['Car', 'Motorcycle', 'Bus', 'Truck'],
         officialModels: OFFICIAL_MODELS_FALLBACK,
       });
@@ -1174,6 +1240,258 @@ async function startServer() {
     }
   });
 
+  // --- Async Job Endpoints (recommended for real video analysis) ---
+  app.post(
+    '/api/cv/jobs',
+    express.raw({ type: ['video/mp4', 'application/octet-stream'], limit: '100mb' }),
+    async (req, res) => {
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length < 1024) {
+        res.status(400).json({ error: 'Uploaded file is empty or not a valid MP4 binary payload.' });
+        return;
+      }
+      if (body.length > MAX_CV_UPLOAD_BYTES) {
+        res.status(413).json({ error: 'File exceeds the 100 MB maximum allowed size.' });
+        return;
+      }
+      if (!isMp4MagicValid(body)) {
+        res.status(400).json({
+          error: 'Invalid MP4 file signature. Please upload a valid .mp4 video file (ISO BMFF/H.264).',
+        });
+        return;
+      }
+
+      const rawName = typeof req.headers['x-video-filename'] === 'string'
+        ? req.headers['x-video-filename']
+        : 'uploaded.mp4';
+      const safeName = sanitizeCvFilename(rawName);
+      const enablePlatesParam = String(req.query.enablePlates ?? 'true').toLowerCase() !== 'false';
+      const params = {
+        conf: clampParam(req.query.conf, 0.3, 0.1, 0.95),
+        lineY: clampParam(req.query.lineY, 0.62, 0.15, 0.85),
+        sampleFps: clampParam(req.query.sampleFps, 3, 0.5, 10),
+        maxFrames: Math.round(clampParam(req.query.maxFrames, 180, 10, 600)),
+        enablePlates: enablePlatesParam,
+      };
+
+      try {
+        const result = await forwardMp4ToCvService(body, safeName, params, '/jobs');
+        res.status(result.status).json(result.body);
+      } catch {
+        res.status(503).json({
+          error: 'Live Backend Not Connected. Unable to reach the FastAPI CV service to start analysis.',
+          statusLabel: 'Live Backend Not Connected',
+          serviceOffline: true,
+        });
+      }
+    },
+  );
+
+  app.post('/api/cv/jobs/sample', async (req, res) => {
+    const filename = typeof req.body?.filename === 'string' ? req.body.filename : '';
+    const resolved = resolveSafeSampleVideo(filename);
+    if (!resolved) {
+      res.status(404).json({ error: 'Sample MP4 video not found in public/videos/.' });
+      return;
+    }
+    const bytes = fs.readFileSync(resolved);
+    if (!isMp4MagicValid(bytes)) {
+      res.status(400).json({ error: 'Sample file is not a valid MP4 video container.' });
+      return;
+    }
+    const params = {
+      conf: clampParam(req.body?.conf, 0.3, 0.1, 0.95),
+      lineY: clampParam(req.body?.lineY, 0.62, 0.15, 0.85),
+      sampleFps: clampParam(req.body?.sampleFps, 3, 0.5, 10),
+      maxFrames: Math.round(clampParam(req.body?.maxFrames, 180, 10, 600)),
+      enablePlates: req.body?.enablePlates !== false,
+    };
+    try {
+      const result = await forwardMp4ToCvService(bytes, path.basename(resolved), params, '/jobs');
+      res.status(result.status).json(result.body);
+    } catch {
+      res.status(503).json({
+        error: 'Live Backend Not Connected. Unable to reach the FastAPI CV service.',
+        statusLabel: 'Live Backend Not Connected',
+        serviceOffline: true,
+      });
+    }
+  });
+
+  app.get('/api/cv/jobs', async (_req, res) => {
+    const baseUrl = getCvServiceBaseUrl();
+    try {
+      const upstream = await fetch(`${baseUrl}/jobs`, { headers: getCvApiKeyHeaders() });
+      const data = await upstream.json();
+      res.status(upstream.status).json(data);
+    } catch {
+      res.status(503).json({
+        error: 'Live Backend Not Connected',
+        jobs: [],
+        serviceOffline: true,
+      });
+    }
+  });
+
+  app.get('/api/cv/jobs/:jobId', async (req, res) => {
+    const { jobId } = req.params;
+    if (!SAFE_JOB_ID_RE.test(jobId)) {
+      res.status(400).json({ error: 'Invalid job ID.' });
+      return;
+    }
+    const baseUrl = getCvServiceBaseUrl();
+    try {
+      const upstream = await fetch(`${baseUrl}/jobs/${jobId}`, { headers: getCvApiKeyHeaders() });
+      const data = await upstream.json();
+      res.status(upstream.status).json(data);
+    } catch {
+      res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
+    }
+  });
+
+  app.get('/api/cv/jobs/:jobId/result', async (req, res) => {
+    const { jobId } = req.params;
+    if (!SAFE_JOB_ID_RE.test(jobId)) {
+      res.status(400).json({ error: 'Invalid job ID.' });
+      return;
+    }
+    const baseUrl = getCvServiceBaseUrl();
+    try {
+      const upstream = await fetch(`${baseUrl}/jobs/${jobId}/result`, { headers: getCvApiKeyHeaders() });
+      const data = await upstream.json();
+      res.status(upstream.status).json(rewriteCvResultUrls(data));
+    } catch {
+      res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
+    }
+  });
+
+  async function proxyVideoStream(req: express.Request, res: express.Response, variant: 'processed' | 'original') {
+    const { jobId } = req.params;
+    if (!SAFE_JOB_ID_RE.test(jobId)) {
+      res.status(400).json({ error: 'Invalid job ID.' });
+      return;
+    }
+    const baseUrl = getCvServiceBaseUrl();
+    const headers: Record<string, string> = { ...getCvApiKeyHeaders() };
+    if (typeof req.headers.range === 'string') {
+      headers.Range = req.headers.range;
+    }
+    try {
+      const upstream = await fetch(`${baseUrl}/jobs/${jobId}/video/${variant}`, { headers });
+      res.status(upstream.status);
+      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition']) {
+        const val = upstream.headers.get(h);
+        if (val) res.setHeader(h, val);
+      }
+      if (!upstream.body) {
+        res.end();
+        return;
+      }
+      const { Readable } = await import('stream');
+      Readable.fromWeb(upstream.body as unknown as import('stream/web').ReadableStream).pipe(res);
+    } catch {
+      res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
+    }
+  }
+
+  app.get('/api/cv/jobs/:jobId/video/processed', (req, res) => {
+    void proxyVideoStream(req, res, 'processed');
+  });
+
+  app.get('/api/cv/jobs/:jobId/video/original', (req, res) => {
+    void proxyVideoStream(req, res, 'original');
+  });
+
+  app.get('/api/cv/jobs/:jobId/plates/:plateFile', async (req, res) => {
+    const { jobId, plateFile } = req.params;
+    if (!SAFE_JOB_ID_RE.test(jobId) || !SAFE_PLATE_FILE_RE.test(plateFile)) {
+      res.status(400).json({ error: 'Invalid plate crop identifier.' });
+      return;
+    }
+    const baseUrl = getCvServiceBaseUrl();
+    try {
+      const upstream = await fetch(`${baseUrl}/jobs/${jobId}/plates/${plateFile}`, {
+        headers: getCvApiKeyHeaders(),
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: 'Plate crop not available.' });
+        return;
+      }
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'image/jpeg');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      const arr = await upstream.arrayBuffer();
+      res.send(Buffer.from(arr));
+    } catch {
+      res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
+    }
+  });
+
+  app.post('/api/cv/jobs/:jobId/cancel', async (req, res) => {
+    const { jobId } = req.params;
+    if (!SAFE_JOB_ID_RE.test(jobId)) {
+      res.status(400).json({ error: 'Invalid job ID.' });
+      return;
+    }
+    const baseUrl = getCvServiceBaseUrl();
+    try {
+      const upstream = await fetch(`${baseUrl}/jobs/${jobId}/cancel`, {
+        method: 'POST',
+        headers: getCvApiKeyHeaders(),
+      });
+      const data = await upstream.json();
+      res.status(upstream.status).json(data);
+    } catch {
+      res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
+    }
+  });
+
+  app.delete('/api/cv/jobs/:jobId', async (req, res) => {
+    const { jobId } = req.params;
+    if (!SAFE_JOB_ID_RE.test(jobId)) {
+      res.status(400).json({ error: 'Invalid job ID.' });
+      return;
+    }
+    const baseUrl = getCvServiceBaseUrl();
+    try {
+      const upstream = await fetch(`${baseUrl}/jobs/${jobId}`, {
+        method: 'DELETE',
+        headers: getCvApiKeyHeaders(),
+      });
+      const data = await upstream.json();
+      res.status(upstream.status).json(data);
+    } catch {
+      res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
+    }
+  });
+
+  app.get('/api/cv/jobs/:jobId/export', async (req, res) => {
+    const { jobId } = req.params;
+    if (!SAFE_JOB_ID_RE.test(jobId)) {
+      res.status(400).json({ error: 'Invalid job ID.' });
+      return;
+    }
+    const fmt = req.query.format === 'csv' ? 'csv' : 'json';
+    const baseUrl = getCvServiceBaseUrl();
+    try {
+      const upstream = await fetch(`${baseUrl}/jobs/${jobId}/export?format=${fmt}`, {
+        headers: getCvApiKeyHeaders(),
+      });
+      if (!upstream.ok) {
+        const text = await upstream.text();
+        res.status(upstream.status).json({ error: text || 'Export failed.' });
+        return;
+      }
+      const ctype = upstream.headers.get('content-type');
+      const disp = upstream.headers.get('content-disposition');
+      if (ctype) res.setHeader('Content-Type', ctype);
+      if (disp) res.setHeader('Content-Disposition', disp);
+      res.send(await upstream.text());
+    } catch {
+      res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
+    }
+  });
+
+  // --- Synchronous Legacy Endpoints (Preserved) ---
   app.post(
     '/api/cv/analyze',
     express.raw({ type: ['video/mp4', 'application/octet-stream'], limit: '100mb' }),
@@ -1203,19 +1521,17 @@ async function startServer() {
         lineY: clampParam(req.query.lineY, 0.62, 0.15, 0.85),
         sampleFps: clampParam(req.query.sampleFps, 3, 0.5, 10),
         maxFrames: Math.round(clampParam(req.query.maxFrames, 180, 10, 600)),
+        enablePlates: String(req.query.enablePlates ?? 'true').toLowerCase() !== 'false',
       };
 
       try {
-        const result = await forwardMp4ToCvService(body, safeName, params);
+        const result = await forwardMp4ToCvService(body, safeName, params, '/analyze');
         res.status(result.status).json(result.body);
       } catch {
-        const serviceConfigured = isCvServiceUrlConfigured();
         res.status(503).json({
-          error: serviceConfigured
-            ? 'The configured CV_SERVICE_URL is unreachable. Use Simulated Camera Feed Demo mode or check that the FastAPI backend is running.'
-            : 'Running in Simulated Demo Mode. Real MP4 YOLO inference is optional — use the Simulated Camera Feed Demo tab, or start cv_service/server.py later.',
-          statusLabel: serviceConfigured ? 'Optional CV Service Unreachable' : 'Simulated Demo Mode',
-          demoMode: !serviceConfigured,
+          error: 'Live Backend Not Connected. Start the FastAPI CV service (cv_service/server.py) or configure CV_SERVICE_URL.',
+          statusLabel: 'Live Backend Not Connected',
+          demoMode: false,
           serviceOffline: true,
         });
       }
@@ -1240,19 +1556,17 @@ async function startServer() {
       lineY: clampParam(req.body?.lineY, 0.62, 0.15, 0.85),
       sampleFps: clampParam(req.body?.sampleFps, 3, 0.5, 10),
       maxFrames: Math.round(clampParam(req.body?.maxFrames, 180, 10, 600)),
+      enablePlates: req.body?.enablePlates !== false,
     };
 
     try {
-      const result = await forwardMp4ToCvService(bytes, path.basename(resolved), params);
+      const result = await forwardMp4ToCvService(bytes, path.basename(resolved), params, '/analyze');
       res.status(result.status).json(result.body);
     } catch {
-      const serviceConfigured = isCvServiceUrlConfigured();
       res.status(503).json({
-        error: serviceConfigured
-          ? 'The configured CV_SERVICE_URL is unreachable. Use Simulated Camera Feed Demo mode or check that the FastAPI backend is running.'
-          : 'Running in Simulated Demo Mode. Real MP4 YOLO inference is optional — use the Simulated Camera Feed Demo tab, or start cv_service/server.py later.',
-        statusLabel: serviceConfigured ? 'Optional CV Service Unreachable' : 'Simulated Demo Mode',
-        demoMode: !serviceConfigured,
+        error: 'Live Backend Not Connected. Start the FastAPI CV service (cv_service/server.py) or configure CV_SERVICE_URL.',
+        statusLabel: 'Live Backend Not Connected',
+        demoMode: false,
         serviceOffline: true,
       });
     }
@@ -1297,6 +1611,7 @@ async function startServer() {
       try {
         const upstream = await fetch(`${baseUrl}/analyze-violations`, {
           method: 'POST',
+          headers: getCvApiKeyHeaders(),
           body: form,
           signal: controller.signal,
         });
@@ -1305,17 +1620,14 @@ async function startServer() {
         try {
           json = JSON.parse(text);
         } catch {
-          json = { error: text || `Local CV service returned HTTP ${upstream.status}` };
+          json = { error: text || `CV backend returned HTTP ${upstream.status}` };
         }
         res.status(upstream.status).json(json);
       } catch {
-        const serviceConfigured = isCvServiceUrlConfigured();
         res.status(503).json({
-          error: serviceConfigured
-            ? 'The configured CV_SERVICE_URL is unreachable. Existing simulated demo violations remain active.'
-            : 'Running in Simulated Demo Mode. Real MP4 violation analysis is optional — start cv_service/server.py later to enable it.',
-          statusLabel: serviceConfigured ? 'Optional CV Service Unreachable' : 'Simulated Demo Mode',
-          demoMode: !serviceConfigured,
+          error: 'Live Backend Not Connected. Existing data remains unchanged.',
+          statusLabel: 'Live Backend Not Connected',
+          demoMode: false,
           serviceOffline: true,
         });
       } finally {

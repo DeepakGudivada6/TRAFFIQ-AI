@@ -5,36 +5,45 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Copy,
+  Columns2,
   Cpu,
   Download,
-  ExternalLink,
-  Eye,
-  EyeOff,
   Film,
   Info,
   Loader2,
   Pause,
   Play,
   RefreshCw,
-  Terminal,
+  ScanText,
+  ShieldCheck,
+  Trash2,
   UploadCloud,
+  WifiOff,
+  X,
+  XCircle,
 } from 'lucide-react';
-import { CameraViewport } from '../components/ui/CameraViewport';
 import {
-  analyzeSampleMp4,
-  analyzeUploadedMp4,
+  cancelCvJob,
+  createSampleAnalysisJob,
+  deleteCvJob,
+  fetchCvJobResult,
+  fetchCvJobStatus,
   fetchCvStatus,
   fetchSampleVideos,
+  getCvJobExportUrl,
+  uploadAndCreateAnalysisJob,
   validateLocalMp4File,
 } from '../services/cvApi';
 import type {
   CvAnalysisResult,
+  CvJobStatus,
+  CvPlateResult,
+  CvPlateReviewStatus,
   CvSampleVideo,
   CvServiceStatus,
   CvToSimPayload,
 } from '../types/cv';
-import type { CameraFeed, DetectionBox, VehicleClass } from '../types/traffic';
+import type { CameraFeed } from '../types/traffic';
 
 interface DetectionPageProps {
   cameras: CameraFeed[];
@@ -42,28 +51,8 @@ interface DetectionPageProps {
   onSendToSimulation?: (payload: CvToSimPayload) => void;
 }
 
-const DEMO_CLASSES: (VehicleClass | 'All')[] = [
-  'All',
-  'Car',
-  'Motorcycle',
-  'Auto-Rickshaw',
-  'Bus',
-  'Truck',
-];
-
-const WIN_CUDA_CMD = `cd cv_service
-py -3.11 -m venv .venv
-.venv\\Scripts\\Activate.ps1
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
-pip install -r requirements.txt`;
-
-const CPU_FALLBACK_CMD = `cd cv_service
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt`;
-
-const MODEL_DL_CMD = `mkdir -p cv_service/models
-curl -L -o cv_service/models/yolo11n.pt https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt`;
+type VideoViewMode = 'processed' | 'original' | 'side_by_side' | 'frames';
+type PlateFilter = 'All' | CvPlateReviewStatus;
 
 function downloadBlob(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -75,17 +64,32 @@ function downloadBlob(filename: string, content: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
-export function DetectionPage({
-  cameras,
-  onNotify,
-  onSendToSimulation,
-}: DetectionPageProps) {
-  const [viewMode, setViewMode] = useState<'local_cv' | 'demo_sim'>('demo_sim');
+function escapeCsvCell(val: string | number | boolean | null | undefined): string {
+  let str = String(val ?? '');
+  if (/^[=+\-@\t\r]/.test(str) && !/^[+-]?\d+(\.\d+)?%?$/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
-  // --- Local CV state ---
+function formatDuration(sec: number | null | undefined): string {
+  if (sec == null || !Number.isFinite(sec) || sec < 0) return '—';
+  const total = Math.round(sec);
+  const mins = Math.floor(total / 60);
+  const rem = total % 60;
+  return mins > 0 ? `${mins}m ${String(rem).padStart(2, '0')}s` : `${sec.toFixed(1)}s`;
+}
+
+export function DetectionPage({ onNotify, onSendToSimulation }: DetectionPageProps) {
+  // Backend runtime status
   const [status, setStatus] = useState<CvServiceStatus | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(true);
   const [samples, setSamples] = useState<CvSampleVideo[]>([]);
+
+  // Upload & preview state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedSample, setSelectedSample] = useState<CvSampleVideo | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -95,39 +99,40 @@ export function DetectionPage({
     durationSec: number;
   } | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [analysisError, setAnalysisError] = useState<string | null>(null);
-  const [analyzing, setAnalyzing] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // CV analysis parameters
+  // Analysis parameters
   const [confThreshold, setConfThreshold] = useState(0.3);
   const [lineY, setLineY] = useState(0.62);
   const [sampleFps, setSampleFps] = useState(3);
   const [maxFrames, setMaxFrames] = useState(120);
+  const [enablePlates, setEnablePlates] = useState(true);
 
-  // Real analysis result & frame playback state
+  // Async job & result state
+  const [activeJob, setActiveJob] = useState<CvJobStatus | null>(null);
   const [result, setResult] = useState<CvAnalysisResult | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingJob, setDeletingJob] = useState(false);
+
+  // Results display controls
+  const [videoViewMode, setVideoViewMode] = useState<VideoViewMode>('processed');
+  const [plateFilter, setPlateFilter] = useState<PlateFilter>('All');
+  const [zoomPlate, setZoomPlate] = useState<CvPlateResult | null>(null);
   const [frameCursor, setFrameCursor] = useState(0);
   const [playingFrames, setPlayingFrames] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [processedVideoFailed, setProcessedVideoFailed] = useState(false);
 
-  // --- Simulated camera demo state (preserved completely) ---
-  const [cameraId, setCameraId] = useState(cameras[0]?.id ?? '');
-  const [showBoxes, setShowBoxes] = useState(true);
-  const [selectedClass, setSelectedClass] = useState<VehicleClass | 'All'>('All');
-  const [minConfidence, setMinConfidence] = useState(0.8);
-  const [selectedBox, setSelectedBox] = useState<DetectionBox | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
 
-  const camera = cameras.find((c) => c.id === cameraId) ?? cameras[0];
-
-  const matchingBoxes = useMemo(
-    () =>
-      camera.demoBoxes.filter(
-        (b) =>
-          (selectedClass === 'All' || b.label === selectedClass) &&
-          b.confidence >= minConfidence,
-      ),
-    [camera.demoBoxes, selectedClass, minConfidence],
-  );
+  const clearPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
 
   const loadEnvironment = useCallback(async () => {
     setCheckingStatus(true);
@@ -144,9 +149,9 @@ export function DetectionPage({
 
   useEffect(() => {
     void loadEnvironment();
-  }, [loadEnvironment]);
+    return () => clearPolling();
+  }, [loadEnvironment, clearPolling]);
 
-  // Revoke object URL when changed or unmounted
   useEffect(() => {
     return () => {
       if (previewUrl && previewUrl.startsWith('blob:')) {
@@ -155,7 +160,62 @@ export function DetectionPage({
     };
   }, [previewUrl]);
 
-  // Optional auto-playback across annotated real output frames
+  // Poll job status while active
+  useEffect(() => {
+    if (!activeJob) {
+      clearPolling();
+      return;
+    }
+    const isRunning =
+      activeJob.status === 'queued' ||
+      activeJob.status === 'validating' ||
+      activeJob.status === 'processing' ||
+      activeJob.status === 'encoding';
+    if (!isRunning) {
+      clearPolling();
+      return;
+    }
+
+    clearPolling();
+    const jobId = activeJob.jobId;
+    pollTimerRef.current = window.setInterval(() => {
+      void (async () => {
+        try {
+          const next = await fetchCvJobStatus(jobId);
+          setActiveJob(next);
+          if (next.status === 'completed') {
+            clearPolling();
+            const fullResult = await fetchCvJobResult(jobId);
+            setResult(fullResult);
+            setFrameCursor(0);
+            setProcessedVideoFailed(false);
+            setVideoViewMode(fullResult.processedVideo?.available ? 'processed' : 'frames');
+            onNotify?.(
+              `Analysis complete: ${fullResult.summary.uniqueTrackedVehicles} unique tracked vehicle IDs (${fullResult.summary.totalCrossedLine} crossed line).`,
+              'success',
+            );
+          } else if (next.status === 'failed') {
+            clearPolling();
+            setAnalysisError(next.error || 'Analysis job failed.');
+          } else if (next.status === 'cancelled') {
+            clearPolling();
+            onNotify?.('Video analysis cancelled.', 'info');
+          }
+        } catch (err) {
+          clearPolling();
+          setAnalysisError(
+            err instanceof Error
+              ? err.message
+              : 'Live Backend Not Connected while checking job progress.',
+          );
+        }
+      })();
+    }, 1100);
+
+    return () => clearPolling();
+  }, [activeJob, clearPolling, onNotify]);
+
+  // Auto-playback for annotated preview frames fallback
   useEffect(() => {
     if (!playingFrames || !result || result.previewFrames.length <= 1) return;
     const t = window.setInterval(() => {
@@ -164,19 +224,10 @@ export function DetectionPage({
     return () => clearInterval(t);
   }, [playingFrames, result]);
 
-  const copyCommand = async (label: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      onNotify?.(`Copied ${label} command to clipboard.`, 'success');
-    } catch {
-      onNotify?.(`Could not copy automatically — select the text manually.`, 'info');
-    }
-  };
-
   const handleFilePick = (file: File | null) => {
     setValidationError(null);
     setAnalysisError(null);
-    setResult(null);
+    setUploadProgress(null);
     setPlayingFrames(false);
     setVideoMeta(null);
 
@@ -193,13 +244,13 @@ export function DetectionPage({
     setSelectedSample(null);
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
-    onNotify?.(`Loaded local MP4 "${file.name}" for preview and validation.`, 'info');
+    onNotify?.(`Loaded "${file.name}" for local preview.`, 'info');
   };
 
   const handleSelectSample = (sample: CvSampleVideo) => {
     setValidationError(null);
     setAnalysisError(null);
-    setResult(null);
+    setUploadProgress(null);
     setPlayingFrames(false);
     setVideoMeta(null);
 
@@ -211,1056 +262,1214 @@ export function DetectionPage({
     setPreviewUrl(sample.url);
   };
 
+  const handleRemoveVideo = () => {
+    clearPolling();
+    if (previewUrl && previewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(previewUrl);
+    }
+    setSelectedFile(null);
+    setSelectedSample(null);
+    setPreviewUrl(null);
+    setVideoMeta(null);
+    setValidationError(null);
+    setAnalysisError(null);
+    setUploadProgress(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const handleRunAnalysis = async () => {
     setAnalysisError(null);
+    setValidationError(null);
+
     if (!selectedFile && !selectedSample) {
-      setValidationError('Please upload an MP4 video or choose a sample file first.');
+      setValidationError('Please upload an MP4 traffic video first.');
       return;
     }
     if (!status?.serviceOnline) {
-      if (status?.demoMode || !status?.serviceConfigured) {
-        setViewMode('demo_sim');
-        onNotify?.(
-          'Switched to Simulated Camera Feed Demo mode. Optional Python CV backend is not required.',
-          'info',
-        );
-        return;
-      }
-      setAnalysisError(
-        'The configured CV_SERVICE_URL is unreachable. Your MP4 preview remains available locally, or switch to the Simulated Camera Feed Demo tab.',
-      );
+      setAnalysisError('Live Backend Not Connected. Start the FastAPI CV backend to run real YOLO analysis.');
       return;
     }
     if (!status?.ready) {
       setAnalysisError(
-        'Model Not Installed. The optional local CV backend is connected, but OpenCV/YOLO dependencies or official weights are missing.',
+        `Backend is connected, but detection model is not ready. Missing: ${(status.missingComponents ?? []).join(', ')}.`,
       );
       return;
     }
 
-    setAnalyzing(true);
+    clearPolling();
+    setSubmitting(true);
     setResult(null);
+    setActiveJob(null);
     setPlayingFrames(false);
+    setProcessedVideoFailed(false);
+    setUploadProgress(selectedFile ? 0 : null);
+
     try {
-      const params = { conf: confThreshold, lineY, sampleFps, maxFrames };
-      const data = selectedFile
-        ? await analyzeUploadedMp4(selectedFile, params)
-        : await analyzeSampleMp4(selectedSample!.filename, params);
-      setResult(data);
-      setFrameCursor(0);
-      onNotify?.(
-        `Analysis complete: ${data.summary.totalCrossedLine} vehicles crossed the counting line (${data.device.toUpperCase()}).`,
-        'success',
-      );
+      const params = {
+        conf: confThreshold,
+        lineY,
+        sampleFps,
+        maxFrames,
+        enablePlates,
+      };
+      const job = selectedFile
+        ? await uploadAndCreateAnalysisJob(selectedFile, params, (pct) => setUploadProgress(pct))
+        : await createSampleAnalysisJob(selectedSample!.filename, params);
+      setActiveJob(job);
+      setUploadProgress(null);
+      onNotify?.(`Analysis job queued (${job.jobId.slice(0, 8)}).`, 'info');
     } catch (err) {
-      setAnalysisError(
-        err instanceof Error
-          ? err.message
-          : 'Could not run local CV analysis. Confirm cv_service/server.py is running.',
-      );
+      setUploadProgress(null);
+      setAnalysisError(err instanceof Error ? err.message : 'Live Backend Not Connected');
     } finally {
-      setAnalyzing(false);
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelJob = async () => {
+    if (!activeJob) return;
+    try {
+      const updated = await cancelCvJob(activeJob.jobId);
+      setActiveJob(updated);
+      onNotify?.('Cancellation requested.', 'info');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Could not cancel job.', 'info');
+    }
+  };
+
+  const handleDeleteJobData = async () => {
+    const jobId = result?.jobId ?? activeJob?.jobId;
+    if (!jobId) {
+      setResult(null);
+      setActiveJob(null);
+      return;
+    }
+    setDeletingJob(true);
+    try {
+      await deleteCvJob(jobId);
+      clearPolling();
+      setResult(null);
+      setActiveJob(null);
+      setProcessedVideoFailed(false);
+      onNotify?.('Deleted uploaded video, processed clip, and plate crop data from backend.', 'success');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Could not delete job data.', 'info');
+    } finally {
+      setDeletingJob(false);
     }
   };
 
   const handleExportJson = () => {
     if (!result) return;
+    if (result.jobId) {
+      window.open(getCvJobExportUrl(result.jobId, 'json'), '_blank', 'noopener');
+      onNotify?.('Downloading analysis JSON from backend.', 'success');
+      return;
+    }
     const withoutImages = { ...result, previewFrames: [] };
     downloadBlob(
-      `traffiq-cv-${result.filename.replace(/\.mp4$/i, '')}.json`,
+      `traffiq-analysis-${result.filename.replace(/\.mp4$/i, '')}.json`,
       JSON.stringify(withoutImages, null, 2),
       'application/json',
     );
-    onNotify?.('Exported real CV detection summary (JSON).', 'success');
+    onNotify?.('Exported analysis results (JSON).', 'success');
   };
 
   const handleExportCsv = () => {
     if (!result) return;
+    if (result.jobId) {
+      window.open(getCvJobExportUrl(result.jobId, 'csv'), '_blank', 'noopener');
+      onNotify?.('Downloading analysis CSV from backend.', 'success');
+      return;
+    }
     const rows = [
-      'FrameIndex,TimestampSec,TrackID,Category,Confidence,CrossedLine,Direction,DensityPercent',
+      'RecordType,TrackID,VehicleCategory,PlateText,RawOcrText,OcrConfidence,ReviewStatus,TimestampSec,FrameIndex,Confidence,CrossedLine,CrossDirection',
+      ...(result.plateResults ?? []).map((p) =>
+        [
+          'PLATE',
+          p.trackId ?? '',
+          p.vehicleCategory,
+          p.plateText,
+          p.rawOcrText,
+          p.ocrConfidence,
+          p.reviewStatus,
+          p.timestampSec,
+          p.frameIndex,
+          p.detectorConfidence,
+          '',
+          '',
+        ]
+          .map(escapeCsvCell)
+          .join(','),
+      ),
       ...result.frames.flatMap((fr) =>
         fr.detections.map((d) =>
           [
-            fr.frameIndex,
-            fr.timestampSec,
+            'DETECTION',
             d.trackId ?? '',
             d.category,
+            '',
+            '',
+            '',
+            '',
+            fr.timestampSec,
+            fr.frameIndex,
             d.confidence,
             d.crossedLine ? 'yes' : 'no',
             d.crossDirection ?? '',
-            fr.densityPercent,
-          ].join(','),
+          ]
+            .map(escapeCsvCell)
+            .join(','),
         ),
       ),
     ];
     downloadBlob(
-      `traffiq-cv-${result.filename.replace(/\.mp4$/i, '')}.csv`,
+      `traffiq-analysis-${result.filename.replace(/\.mp4$/i, '')}.csv`,
       rows.join('\n'),
       'text/csv;charset=utf-8',
     );
-    onNotify?.('Exported real CV detection log (CSV).', 'success');
+    onNotify?.('Exported analysis results (CSV).', 'success');
   };
 
-  const activePreview = result?.previewFrames[frameCursor] ?? null;
+  const isJobRunning =
+    Boolean(activeJob) &&
+    (activeJob?.status === 'queued' ||
+      activeJob?.status === 'validating' ||
+      activeJob?.status === 'processing' ||
+      activeJob?.status === 'encoding');
+
   const activeVideoName = selectedFile?.name ?? selectedSample?.filename ?? null;
+  const activePreview = result?.previewFrames[frameCursor] ?? null;
+  const plateResults = useMemo(() => result?.plateResults ?? [], [result]);
+  const filteredPlates = useMemo(
+    () =>
+      plateFilter === 'All'
+        ? plateResults
+        : plateResults.filter((p) => p.reviewStatus === plateFilter),
+    [plateResults, plateFilter],
+  );
+  const uniqueByClass = result?.summary.uniqueByClass ?? result?.summary.crossedByClass;
+  const processedVideoUrl = result?.processedVideo?.available ? result.processedVideo.url : null;
+  const originalVideoUrl = result?.processedVideo?.originalUrl ?? previewUrl;
 
   return (
     <div className="space-y-5">
-      {/* Top Mode Switcher — Defaults to working Simulated Demo Mode; keeps optional Local CV ready */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-[#EEF3F8] p-1">
+      {/* Header Status Bar */}
+      <div className="panel-surface rounded-xl p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-sm font-bold text-slate-900">
+                AI Vehicle Detection &amp; Number Plate Recognition
+              </h2>
+              {checkingStatus ? (
+                <span className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  CHECKING BACKEND
+                </span>
+              ) : status?.ready ? (
+                <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-800">
+                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                  CONNECTED &amp; READY ({status.cudaAvailable ? 'CUDA GPU' : 'CPU'})
+                </span>
+              ) : status?.serviceOnline ? (
+                <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
+                  <AlertCircle className="h-3 w-3" aria-hidden="true" />
+                  MODEL NOT INSTALLED
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
+                  <WifiOff className="h-3 w-3" aria-hidden="true" />
+                  Live Backend Not Connected
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              Real Ultralytics YOLO inference, ByteTrack tracking, virtual-line counting, and
+              number-plate OCR via the FastAPI CV service. No fabricated detections or owner lookups.
+            </p>
+          </div>
+
           <button
             type="button"
-            onClick={() => setViewMode('demo_sim')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              viewMode === 'demo_sim'
-                ? 'bg-white text-teal-800 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={() => void loadEnvironment()}
+            disabled={checkingStatus}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer whitespace-nowrap"
           >
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Simulated Camera Feed Demo</span>
-            <span className="rounded bg-teal-50 px-1.5 py-0.5 font-mono text-[9px] font-bold text-teal-700 border border-teal-200">
-              DEMO
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('local_cv')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              viewMode === 'local_cv'
-                ? 'bg-white text-blue-800 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Film className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Optional Local CV Backend (OpenCV + YOLO)</span>
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-teal-600 ${checkingStatus ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>Recheck Backend</span>
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadEnvironment()}
-          disabled={checkingStatus}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 text-teal-600 ${checkingStatus ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          <span>
-            {status?.serviceOnline ? 'Recheck Local CV Status' : 'Check Optional CV Backend'}
-          </span>
-        </button>
-      </div>
-
-      {/* =================================================================== */}
-      {/* MODE 1: LOCAL VIDEO ANALYSIS (REAL PYTHON + OPENCV + YOLO)          */}
-      {/* =================================================================== */}
-      {viewMode === 'local_cv' && (
-        <div className="space-y-5">
-          {/* Source authenticity notice */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/60 px-4 py-2.5 text-xs text-slate-700">
-            <div className="flex items-start gap-2.5">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
-              <p>
-                <strong className="font-semibold text-slate-900">
-                  Uploaded footage mode (100% local):
-                </strong>{' '}
-                All video decoding, YOLO vehicle detection, ByteTrack ID tracking, and line
-                counting run on your local machine via Python + OpenCV. No paid APIs, cloud uploads,
-                or fabricated detections are ever used.
-              </p>
+        {/* Capability strip */}
+        <div className="mt-4 grid grid-cols-2 gap-2.5 text-[11px] sm:grid-cols-3 lg:grid-cols-5">
+          <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-2">
+            <div className="text-[10px] text-slate-500">Vehicle Model</div>
+            <div className="truncate font-mono font-semibold text-slate-800">
+              {status?.modelWeightsFound ? status.modelFilename : 'Unavailable'}
             </div>
-            <span className="shrink-0 rounded border border-teal-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-800">
-              SOURCE: UPLOADED MP4
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-2">
+            <div className="text-[10px] text-slate-500">Tracker</div>
+            <div className="font-mono font-semibold text-slate-800">
+              {status?.trackerAvailable ? 'ByteTrack Ready' : status?.serviceOnline ? 'Detect Only' : '—'}
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-2">
+            <div className="text-[10px] text-slate-500">Plate Detector</div>
+            <div className="truncate font-mono font-semibold text-slate-800">
+              {status?.plateModelAvailable ? status.plateModelFilename : status?.serviceOnline ? 'Not Installed' : '—'}
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-2">
+            <div className="text-[10px] text-slate-500">OCR Engine</div>
+            <div className="truncate font-mono font-semibold text-slate-800">
+              {status?.ocrAvailable ? status.ocrEngine : status?.serviceOnline ? 'Not Installed' : '—'}
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-2">
+            <div className="text-[10px] text-slate-500">Compute Device</div>
+            <div className="inline-flex items-center gap-1 font-mono font-semibold text-slate-800">
+              <Cpu className="h-3 w-3 text-teal-600" aria-hidden="true" />
+              {status?.cudaAvailable ? status.gpuName ?? 'CUDA' : status?.serviceOnline ? 'CPU' : 'Offline'}
+            </div>
+          </div>
+        </div>
+
+        {/* Honest offline disclosure */}
+        {!checkingStatus && !status?.serviceOnline && (
+          <div className="mt-4 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-amber-300/80 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
+            <div className="flex items-start gap-2.5">
+              <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <div>
+                <div className="font-semibold">Live Backend Not Connected</div>
+                <p className="mt-0.5 text-amber-900/90">
+                  The Python FastAPI CV service could not be reached. You can still upload and
+                  preview your MP4 video locally, but no detections or statistics will be generated
+                  or simulated until the real backend is connected.
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 rounded border border-amber-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
+              NO FAKE FALLBACK
             </span>
           </div>
+        )}
+      </div>
 
-          {/* Local Service & Model Readiness Card */}
+      {/* Upload + Settings + Video Preview */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        {/* Left Column: Upload & Parameters */}
+        <div className="space-y-4 xl:col-span-5">
           <div className="panel-surface rounded-xl p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-display text-sm font-bold text-slate-900">
-                    Optional Computer Vision Backend Status
-                  </h2>
-                  {checkingStatus ? (
-                    <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
-                      CHECKING...
-                    </span>
-                  ) : status?.ready ? (
-                    <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-800">
-                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                      READY ({status.cudaAvailable ? 'CUDA GPU' : 'CPU'})
-                    </span>
-                  ) : status?.serviceOnline ? (
-                    <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
-                      <AlertCircle className="h-3 w-3" aria-hidden="true" />
-                      MODEL NOT INSTALLED
-                    </span>
-                  ) : status?.serviceConfigured ? (
-                    <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
-                      <AlertCircle className="h-3 w-3" aria-hidden="true" />
-                      OPTIONAL CV SERVICE UNREACHABLE
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-800">
-                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                      SIMULATED DEMO MODE ACTIVE
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  {status?.serviceOnline ? (
-                    <>
-                      Connected to optional local endpoint:{' '}
-                      <span className="font-mono text-slate-700">
-                        {status?.serviceUrl ?? 'http://127.0.0.1:8001'}
-                      </span>{' '}
-                      · Supported classes: Car, Motorcycle, Bus, Truck
-                    </>
-                  ) : (
-                    <>
-                      No <span className="font-mono text-slate-700">CV_SERVICE_URL</span> required —
-                      upload &amp; preview MP4 videos with the counting line locally, or connect the
-                      optional Python FastAPI backend later for YOLO inference.
-                    </>
-                  )}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
-                <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-1.5">
-                  <div className="text-[10px] text-slate-500">OpenCV</div>
-                  <div className="font-mono font-semibold text-slate-800">
-                    {status?.opencvInstalled ? status.opencvVersion : 'Optional'}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-1.5">
-                  <div className="text-[10px] text-slate-500">Ultralytics YOLO</div>
-                  <div className="font-mono font-semibold text-slate-800">
-                    {status?.ultralyticsInstalled ? status.ultralyticsVersion : 'Optional'}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-1.5">
-                  <div className="text-[10px] text-slate-500">Compute Device</div>
-                  <div className="inline-flex items-center gap-1 font-mono font-semibold text-slate-800">
-                    <Cpu className="h-3 w-3 text-teal-600" aria-hidden="true" />
-                    {status?.cudaAvailable ? status.gpuName ?? 'NVIDIA CUDA' : 'Demo / CPU'}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-1.5">
-                  <div className="text-[10px] text-slate-500">Model Weights</div>
-                  <div className="font-mono font-semibold text-slate-800">
-                    {status?.modelWeightsFound ? status.modelFilename : 'Optional'}
-                  </div>
-                </div>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                1. Upload Traffic Footage (MP4)
+              </h3>
+              {activeVideoName && (
+                <button
+                  type="button"
+                  onClick={handleRemoveVideo}
+                  disabled={isJobRunning || submitting}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  <span>Remove</span>
+                </button>
+              )}
             </div>
+            <p className="mt-1 text-xs text-slate-500">
+              MP4 only · Maximum 100 MB · Authorized traffic footage only. Original video is
+              preserved for side-by-side review and automatically cleaned up after retention TTL.
+            </p>
 
-            {/* Collapsible installation instructions when optional service is not running */}
-            {!checkingStatus && !status?.ready && (
-              <details
-                open={Boolean(status?.serviceOnline || status?.serviceConfigured)}
-                className="mt-4 rounded-xl border border-slate-200 bg-[#F7F9FC] p-4 text-xs text-slate-800"
-              >
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold text-slate-900">
-                  <span className="inline-flex items-center gap-2">
-                    <Terminal className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
-                    {status?.serviceOnline
-                      ? 'Optional Local CV backend connected — install missing OpenCV / YOLO model weights'
-                      : 'Optional: How to connect the Python FastAPI + YOLO backend later'}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="video/mp4,.mp4"
+              className="hidden"
+              onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                handleFilePick(e.dataTransfer.files?.[0] ?? null);
+              }}
+              className={`mt-3 flex w-full flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors cursor-pointer ${
+                isDragging
+                  ? 'border-teal-500 bg-teal-50'
+                  : 'border-slate-300 bg-[#F7F9FC] hover:border-teal-500 hover:bg-teal-50/40'
+              }`}
+            >
+              <UploadCloud className="h-7 w-7 text-teal-600" aria-hidden="true" />
+              <span className="mt-2 text-xs font-semibold text-slate-900">
+                {activeVideoName ? 'Click or drag to replace MP4 video' : 'Click to select MP4 or drag & drop here'}
+              </span>
+              <span className="mt-0.5 text-[11px] text-slate-500">
+                H.264 / ISO BMFF MP4 · Max 100 MB
+              </span>
+            </button>
+
+            {validationError && (
+              <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{validationError}</span>
+              </div>
+            )}
+
+            {activeVideoName && (
+              <div className="mt-3 rounded-lg border border-teal-200 bg-teal-50/50 px-3 py-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-semibold text-slate-900">{activeVideoName}</span>
+                  <span className="shrink-0 rounded border border-teal-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-700">
+                    {selectedSample ? 'SAMPLE' : 'UPLOADED'}
                   </span>
-                  <span className="text-[11px] font-medium text-teal-700">
-                    Expand / Collapse
-                  </span>
-                </summary>
-                <p className="mt-2 text-slate-600">
-                  TRAFFIQ AI works completely in simulated demo mode without this service. You can
-                  also upload and preview MP4 videos and adjust the virtual counting line right here.
-                  To enable real local YOLO detection on your own machine later:
-                </p>
-
-                <div className="mt-3 space-y-3">
-
-                <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-                  <div className="rounded-lg border border-slate-200 bg-white p-3">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <span className="font-semibold text-slate-900">
-                        1. Windows + NVIDIA GPU (CUDA)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void copyCommand('Windows CUDA setup', WIN_CUDA_CMD)}
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Copy className="h-3 w-3" aria-hidden="true" />
-                        Copy
-                      </button>
-                    </div>
-                    <pre className="overflow-x-auto rounded bg-slate-900 p-2 font-mono text-[10px] leading-relaxed text-slate-100">
-                      {WIN_CUDA_CMD}
-                    </pre>
-                  </div>
-
-                  <div className="rounded-lg border border-slate-200 bg-white p-3">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <span className="font-semibold text-slate-900">
-                        2. CPU-Only Fallback (Any OS)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void copyCommand('CPU setup', CPU_FALLBACK_CMD)}
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Copy className="h-3 w-3" aria-hidden="true" />
-                        Copy
-                      </button>
-                    </div>
-                    <pre className="overflow-x-auto rounded bg-slate-900 p-2 font-mono text-[10px] leading-relaxed text-slate-100">
-                      {CPU_FALLBACK_CMD}
-                    </pre>
-                  </div>
-
-                  <div className="rounded-lg border border-slate-200 bg-white p-3">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <span className="font-semibold text-slate-900">
-                        3. Official Weights + Start Server
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void copyCommand('model download', MODEL_DL_CMD)}
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Copy className="h-3 w-3" aria-hidden="true" />
-                        Copy
-                      </button>
-                    </div>
-                    <pre className="overflow-x-auto rounded bg-slate-900 p-2 font-mono text-[10px] leading-relaxed text-slate-100">
-                      {`${MODEL_DL_CMD}\npython cv_service/server.py`}
-                    </pre>
-                  </div>
                 </div>
+                <div className="mt-1 font-mono text-[11px] text-slate-600 tabular-nums">
+                  {selectedFile
+                    ? `${(selectedFile.size / (1024 * 1024)).toFixed(2)} MB`
+                    : `${selectedSample?.sizeMb ?? 0} MB`}
+                  {videoMeta
+                    ? ` · ${videoMeta.width}×${videoMeta.height} · ${formatDuration(videoMeta.durationSec)}`
+                    : ''}
+                </div>
+              </div>
+            )}
 
-                {/* Official model downloads */}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className="text-[11px] font-semibold text-slate-700">
-                    Official Ultralytics Downloads:
-                  </span>
-                  {(status?.officialModels ?? []).map((m) => (
-                    <a
-                      key={m.filename}
-                      href={m.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:border-blue-300 hover:bg-blue-50"
+            {uploadProgress !== null && (
+              <div className="mt-3 space-y-1">
+                <div className="flex justify-between text-[11px] font-semibold text-slate-700">
+                  <span>Uploading video to CV backend...</span>
+                  <span className="font-mono tabular-nums">{uploadProgress}%</span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-teal-500 to-cyan-500 transition-all"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {samples.length > 0 && (
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <div className="text-[11px] font-semibold text-slate-700">
+                  Sample MP4 Files (`public/videos/`)
+                </div>
+                <div className="mt-2 space-y-1.5">
+                  {samples.map((s) => (
+                    <button
+                      key={s.filename}
+                      type="button"
+                      onClick={() => handleSelectSample(s)}
+                      className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs cursor-pointer ${
+                        selectedSample?.filename === s.filename
+                          ? 'border-teal-500 bg-teal-50 text-teal-900'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
                     >
-                      <span>{m.filename}</span>
-                      <span className="font-mono text-[10px] text-slate-500">({m.size})</span>
-                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                    </a>
+                      <span className="truncate font-medium">{s.filename}</span>
+                      <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                        {s.sizeMb} MB
+                      </span>
+                    </button>
                   ))}
                 </div>
-                </div>
-              </details>
+              </div>
             )}
           </div>
 
-          {/* Upload + Parameters + Local Preview */}
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-            {/* Left: Upload, Sample Test Mode & Controls */}
-            <div className="space-y-4 xl:col-span-5">
-              <div className="panel-surface rounded-xl p-5">
-                <h3 className="font-display text-sm font-bold text-slate-900">
-                  1. Upload Traffic Footage (MP4)
-                </h3>
-                <p className="mt-1 text-xs text-slate-500">
-                  Validated locally for MP4 container header and max 100 MB size limit.
-                </p>
-
+          {/* Pipeline Settings */}
+          <div className="panel-surface rounded-xl p-5">
+            <h3 className="font-display text-sm font-bold text-slate-900">
+              2. Detection &amp; Plate OCR Settings
+            </h3>
+            <div className="mt-3 space-y-3 text-xs">
+              <label className="block">
+                <div className="mb-1 flex justify-between text-slate-600">
+                  <span>Virtual Counting Line (vertical position)</span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900">
+                    {Math.round(lineY * 100)}%
+                  </span>
+                </div>
                 <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="video/mp4,.mp4"
-                  className="hidden"
-                  onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
+                  type="range"
+                  min={0.15}
+                  max={0.85}
+                  step={0.01}
+                  value={lineY}
+                  onChange={(e) => setLineY(Number(e.target.value))}
+                  className="w-full accent-amber-500"
                 />
+              </label>
+
+              <label className="block">
+                <div className="mb-1 flex justify-between text-slate-600">
+                  <span>Detection Confidence Threshold</span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900">
+                    {Math.round(confThreshold * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.15}
+                  max={0.9}
+                  step={0.05}
+                  value={confThreshold}
+                  onChange={(e) => setConfThreshold(Number(e.target.value))}
+                  className="w-full accent-teal-600"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <div className="mb-1 flex justify-between text-slate-600">
+                    <span>Sample FPS</span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900">
+                      {sampleFps}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={10}
+                    step={1}
+                    value={sampleFps}
+                    onChange={(e) => setSampleFps(Number(e.target.value))}
+                    className="w-full accent-blue-600"
+                  />
+                </label>
+                <label className="block">
+                  <div className="mb-1 flex justify-between text-slate-600">
+                    <span>Max Frames</span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900">
+                      {maxFrames}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={30}
+                    max={360}
+                    step={30}
+                    value={maxFrames}
+                    onChange={(e) => setMaxFrames(Number(e.target.value))}
+                    className="w-full accent-blue-600"
+                  />
+                </label>
+              </div>
+
+              <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-[#F7F9FC] p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={enablePlates}
+                  onChange={(e) => setEnablePlates(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-teal-600"
+                />
+                <span>
+                  <span className="block font-semibold text-slate-800">
+                    Run Number Plate Detection &amp; OCR
+                  </span>
+                  <span className="block text-[11px] text-slate-500">
+                    Crops visible plates, runs OpenCV preprocessing + OCR, marks blurry/low-confidence
+                    reads honestly as Unreadable or Needs Manual Review.
+                  </span>
+                </span>
+              </label>
+
+              <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    handleFilePick(e.dataTransfer.files?.[0] ?? null);
-                  }}
-                  className="mt-3 flex w-full flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-[#F7F9FC] px-4 py-6 text-center transition-colors hover:border-teal-500 hover:bg-teal-50/40 cursor-pointer"
+                  onClick={() => void handleRunAnalysis()}
+                  disabled={submitting || isJobRunning || !activeVideoName || !status?.ready}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 cursor-pointer"
                 >
-                  <UploadCloud className="h-7 w-7 text-teal-600" aria-hidden="true" />
-                  <span className="mt-2 text-xs font-semibold text-slate-900">
-                    Click to select MP4 or drag & drop here
-                  </span>
-                  <span className="mt-0.5 text-[11px] text-slate-500">
-                    MP4 only · Maximum 100 MB · Processed locally
-                  </span>
-                </button>
-
-                {validationError && (
-                  <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>{validationError}</span>
-                  </div>
-                )}
-
-                {activeVideoName && (
-                  <div className="mt-3 rounded-lg border border-teal-200 bg-teal-50/50 px-3 py-2 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-semibold text-slate-900">
-                        {activeVideoName}
-                      </span>
-                      <span className="shrink-0 font-mono text-[10px] font-semibold text-teal-700">
-                        VALID MP4
-                      </span>
-                    </div>
-                    <div className="mt-1 font-mono text-[11px] text-slate-600 tabular-nums">
-                      {selectedFile
-                        ? `${(selectedFile.size / (1024 * 1024)).toFixed(2)} MB`
-                        : `${selectedSample?.sizeMb ?? 0} MB (sample)`}
-                      {videoMeta
-                        ? ` · ${videoMeta.width}×${videoMeta.height} · ${videoMeta.durationSec.toFixed(1)}s`
-                        : ''}
-                    </div>
-                  </div>
-                )}
-
-                {/* Sample Videos Test Mode */}
-                <div className="mt-4 border-t border-slate-100 pt-3">
-                  <div className="text-[11px] font-semibold text-slate-700">
-                    Sample Traffic Videos (Test Mode)
-                  </div>
-                  {samples.length > 0 ? (
-                    <div className="mt-2 space-y-1.5">
-                      {samples.map((s) => (
-                        <button
-                          key={s.filename}
-                          type="button"
-                          onClick={() => handleSelectSample(s)}
-                          className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs cursor-pointer ${
-                            selectedSample?.filename === s.filename
-                              ? 'border-teal-500 bg-teal-50 text-teal-900'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          <span className="truncate font-medium">{s.filename}</span>
-                          <span className="font-mono text-[10px] text-slate-500 tabular-nums">
-                            {s.sizeMb} MB
-                          </span>
-                        </button>
-                      ))}
-                    </div>
+                  {submitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <span>Uploading &amp; Starting Job...</span>
+                    </>
+                  ) : isJobRunning ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <span>Processing Video...</span>
+                    </>
                   ) : (
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
-                      No local sample `.mp4` files found in{' '}
-                      <span className="font-mono text-slate-700">public/videos/</span>. Place any
-                      real traffic MP4 clip there to enable one-click test mode, or upload a file
-                      above.
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Analysis Parameters */}
-              <div className="panel-surface rounded-xl p-5">
-                <h3 className="font-display text-sm font-bold text-slate-900">
-                  2. Detection & Counting Line Settings
-                </h3>
-                <div className="mt-3 space-y-3 text-xs">
-                  <label className="block">
-                    <div className="mb-1 flex justify-between text-slate-600">
-                      <span>Virtual Counting Line (vertical position)</span>
-                      <span className="font-mono font-semibold tabular-nums text-slate-900">
-                        {Math.round(lineY * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.15}
-                      max={0.85}
-                      step={0.01}
-                      value={lineY}
-                      onChange={(e) => setLineY(Number(e.target.value))}
-                      className="w-full accent-amber-500"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <div className="mb-1 flex justify-between text-slate-600">
-                      <span>Minimum Confidence Score</span>
-                      <span className="font-mono font-semibold tabular-nums text-slate-900">
-                        {Math.round(confThreshold * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.15}
-                      max={0.9}
-                      step={0.05}
-                      value={confThreshold}
-                      onChange={(e) => setConfThreshold(Number(e.target.value))}
-                      className="w-full accent-teal-600"
-                    />
-                  </label>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="block">
-                      <div className="mb-1 flex justify-between text-slate-600">
-                        <span>Sample FPS</span>
-                        <span className="font-mono font-semibold tabular-nums text-slate-900">
-                          {sampleFps}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={1}
-                        max={6}
-                        step={1}
-                        value={sampleFps}
-                        onChange={(e) => setSampleFps(Number(e.target.value))}
-                        className="w-full accent-blue-600"
-                      />
-                    </label>
-                    <label className="block">
-                      <div className="mb-1 flex justify-between text-slate-600">
-                        <span>Max Frames</span>
-                        <span className="font-mono font-semibold tabular-nums text-slate-900">
-                          {maxFrames}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={30}
-                        max={300}
-                        step={30}
-                        value={maxFrames}
-                        onChange={(e) => setMaxFrames(Number(e.target.value))}
-                        className="w-full accent-blue-600"
-                      />
-                    </label>
-                  </div>
-
-                  {status?.ready ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleRunAnalysis()}
-                      disabled={analyzing || !activeVideoName}
-                      className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-teal-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer"
-                    >
-                      {analyzing ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                          <span>Running Local YOLO Inference...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="h-4 w-4" aria-hidden="true" />
-                          <span>Analyze Video Locally</span>
-                        </>
-                      )}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('demo_sim')}
-                      className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-teal-700 cursor-pointer"
-                    >
-                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    <>
+                      <Play className="h-4 w-4" aria-hidden="true" />
                       <span>
-                        {status?.serviceOnline
-                          ? 'Use Simulated Detection Demo (Weights Pending)'
-                          : 'Open Simulated Camera Feed Demo'}
+                        {!status?.serviceOnline
+                          ? 'Live Backend Not Connected'
+                          : !status?.ready
+                            ? 'Model Not Installed'
+                            : 'Start Real AI Analysis'}
                       </span>
-                    </button>
+                    </>
                   )}
-
-                  {analysisError && (
-                    <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-800">
-                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{analysisError}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Right: Local Video Preview OR Real Annotated YOLO Frame Player */}
-            <div className="panel-surface flex flex-col rounded-xl p-5 xl:col-span-7">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-display text-sm font-bold text-slate-900">
-                    {activePreview
-                      ? 'Annotated Detection Output (Real Local YOLO)'
-                      : 'Local Video Preview & Counting Line Setup'}
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    {activePreview
-                      ? `Frame #${activePreview.frameIndex} · t=${activePreview.timestampSec}s · ${result!.model} on ${result!.device.toUpperCase()}`
-                      : 'Preview runs locally in your browser; amber line shows where crossing vehicles will be counted.'}
-                  </p>
-                </div>
-                {activePreview && (
-                  <span className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-800">
-                    TRACKING: {result?.trackingEnabled ? 'BYTETRACK ON' : 'DETECT ONLY'}
-                  </span>
+                </button>
+                {isJobRunning && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelJob()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    <XCircle className="h-4 w-4" aria-hidden="true" />
+                    <span>Cancel</span>
+                  </button>
                 )}
               </div>
 
-              {activePreview ? (
-                <div className="space-y-3">
-                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
-                    <img
-                      src={activePreview.imageDataUrl}
-                      alt={`Annotated frame ${activePreview.frameIndex}`}
-                      className="h-auto w-full object-contain"
+              {/* Job Progress Card */}
+              {activeJob && (
+                <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900">{activeJob.stage}</span>
+                    <span className="font-mono text-[11px] font-bold uppercase text-teal-700">
+                      {activeJob.status}
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        activeJob.status === 'failed'
+                          ? 'bg-rose-500'
+                          : activeJob.status === 'cancelled'
+                            ? 'bg-amber-500'
+                            : 'bg-gradient-to-r from-teal-500 to-blue-500'
+                      }`}
+                      style={{ width: `${Math.max(4, activeJob.progressPct)}%` }}
                     />
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-2 text-xs">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setPlayingFrames((v) => !v)}
-                        className="inline-flex items-center gap-1 rounded-md bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-700 cursor-pointer"
-                      >
-                        {playingFrames ? (
-                          <Pause className="h-3 w-3" aria-hidden="true" />
-                        ) : (
-                          <Play className="h-3 w-3" aria-hidden="true" />
-                        )}
-                        <span>{playingFrames ? 'Pause' : 'Play'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFrameCursor((p) =>
-                            Math.max(0, p - 1),
-                          )
-                        }
-                        aria-label="Previous frame"
-                        className="rounded border border-slate-200 bg-white p-1 text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFrameCursor((p) =>
-                            Math.min(result!.previewFrames.length - 1, p + 1),
-                          )
-                        }
-                        aria-label="Next frame"
-                        className="rounded border border-slate-200 bg-white p-1 text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={Math.max(0, result!.previewFrames.length - 1)}
-                      value={frameCursor}
-                      onChange={(e) => setFrameCursor(Number(e.target.value))}
-                      className="flex-1 accent-teal-600"
-                    />
-                    <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-700">
-                      {frameCursor + 1}/{result!.previewFrames.length}
+                  <div className="mt-1.5 flex flex-wrap justify-between gap-2 font-mono text-[10px] text-slate-600 tabular-nums">
+                    <span>{activeJob.message}</span>
+                    <span>
+                      {activeJob.progressPct.toFixed(0)}%
+                      {activeJob.elapsedSec != null ? ` · ${activeJob.elapsedSec.toFixed(1)}s` : ''}
                     </span>
                   </div>
                 </div>
-              ) : previewUrl ? (
-                <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
-                  <video
-                    src={previewUrl}
-                    controls
-                    className="max-h-[380px] w-full object-contain"
-                    onLoadedMetadata={(e) => {
-                      const v = e.currentTarget;
-                      setVideoMeta({
-                        width: v.videoWidth,
-                        height: v.videoHeight,
-                        durationSec: v.duration,
-                      });
-                    }}
-                  />
-                  {/* Interactive Virtual Counting Line Overlay */}
-                  <div
-                    className="pointer-events-none absolute inset-x-0 border-t-2 border-dashed border-amber-400"
-                    style={{ top: `${lineY * 100}%` }}
-                  >
-                    <span className="ml-2 -mt-5 inline-block rounded bg-slate-900/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
-                      Virtual Counting Line ({Math.round(lineY * 100)}%)
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex min-h-[320px] flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-[#F7F9FC] p-6 text-center">
-                  <Film className="h-10 w-10 text-slate-300" aria-hidden="true" />
-                  <p className="mt-3 text-sm font-semibold text-slate-700">
-                    No traffic footage selected
-                  </p>
-                  <p className="mt-1 max-w-sm text-xs text-slate-500">
-                    Upload an MP4 file on the left to preview frames locally, position the virtual
-                    counting line, and analyze vehicles with OpenCV + YOLO.
-                  </p>
+              )}
+
+              {analysisError && (
+                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-800">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{analysisError}</span>
                 </div>
               )}
             </div>
           </div>
+        </div>
 
-          {/* Real Detection Results Summary & Simulation Integration */}
-          {result && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <div className="panel-surface rounded-xl p-4">
-                  <div className="text-[11px] font-semibold text-slate-500">
-                    Crossed Counting Line
-                  </div>
-                  <div className="mt-1 font-display text-2xl font-bold text-slate-900 tabular-nums">
-                    {result.summary.totalCrossedLine}
-                  </div>
-                  <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                    Down: {result.summary.crossedDown} · Up: {result.summary.crossedUp}
-                  </div>
-                </div>
+        {/* Right Column: Original Preview OR Processed Video / Frame Player */}
+        <div className="panel-surface flex flex-col rounded-xl p-5 xl:col-span-7">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                {result ? 'Video Output Comparison' : 'Reference Video Preview'}
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                {result
+                  ? `${result.model} on ${result.device.toUpperCase()} · ${result.trackerName ?? 'ByteTrack'}${result.processedVideo?.available ? ` · ${result.processedVideo.codec.toUpperCase()} MP4` : ''}`
+                  : 'Preview your uploaded MP4 locally and position the amber virtual counting line before analysis.'}
+              </p>
+            </div>
 
-                <div className="panel-surface rounded-xl p-4">
-                  <div className="text-[11px] font-semibold text-slate-500">
-                    Unique Tracked IDs
-                  </div>
-                  <div className="mt-1 font-display text-2xl font-bold text-slate-900 tabular-nums">
-                    {result.summary.uniqueTrackedVehicles}
-                  </div>
-                  <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                    Peak/frame: {result.summary.peakVehiclesInFrame}
-                  </div>
-                </div>
-
-                <div className="panel-surface rounded-xl p-4">
-                  <div className="text-[11px] font-semibold text-slate-500">
-                    Approx. Traffic Density
-                  </div>
-                  <div className="mt-1 font-display text-2xl font-bold text-teal-700 tabular-nums">
-                    {result.summary.avgTrafficDensityPercent}%
-                  </div>
-                  <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                    Peak: {result.summary.maxTrafficDensityPercent}%
-                  </div>
-                </div>
-
-                <div className="panel-surface rounded-xl p-4">
-                  <div className="text-[11px] font-semibold text-slate-500">
-                    Measured Arrival Rate
-                  </div>
-                  <div className="mt-1 font-display text-2xl font-bold text-blue-700 tabular-nums">
-                    {result.summary.estimatedArrivalRatePerMin}{' '}
-                    <span className="text-xs font-medium text-slate-500">veh/min</span>
-                  </div>
-                  <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                    Over {result.videoMetadata.analyzedDurationSec}s ({result.processingTimeSec}s compute)
-                  </div>
-                </div>
-              </div>
-
-              <div className="panel-surface rounded-xl p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-slate-900">
-                      Vehicle Class Breakdown & Simulation Handoff
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Send the measured arrival rate and density directly into the 3D Traffic
-                      Simulation engine without changing the optimization algorithm.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleExportCsv}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      CSV
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleExportJson}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      JSON
-                    </button>
-                    {onSendToSimulation && (
-                      <button
-                        type="button"
-                        onClick={() => onSendToSimulation(result.simulationPayload)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
-                      >
-                        <span>Send Counts to 3D Simulation</span>
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  {(['Car', 'Motorcycle', 'Bus', 'Truck'] as const).map((cls) => (
-                    <div
-                      key={cls}
-                      className="rounded-lg border border-slate-200 bg-[#F7F9FC] p-3 text-xs tabular-nums"
-                    >
-                      <div className="font-semibold text-slate-700">{cls}</div>
-                      <div className="mt-1 font-mono text-lg font-bold text-slate-900">
-                        {result.summary.crossedByClass[cls]}
-                        <span className="ml-1 text-[10px] font-normal text-slate-500">crossed</span>
-                      </div>
-                      <div className="font-mono text-[10px] text-slate-500">
-                        {result.summary.detectionsByClass[cls]} frame detections
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Current frame detection inspector table */}
-                {activePreview && (
-                  <div className="mt-4 max-h-56 overflow-auto rounded-lg border border-slate-200">
-                    <table className="w-full text-left font-mono text-[11px] tabular-nums">
-                      <thead className="sticky top-0 bg-[#EEF3F8] text-slate-600">
-                        <tr>
-                          <th className="px-3 py-1.5 font-semibold">Track ID</th>
-                          <th className="px-3 py-1.5 font-semibold">Category</th>
-                          <th className="px-3 py-1.5 font-semibold">Confidence</th>
-                          <th className="px-3 py-1.5 font-semibold">BBox (norm)</th>
-                          <th className="px-3 py-1.5 font-semibold">Line Crossed</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-800">
-                        {activePreview.detections.map((d, idx) => (
-                          <tr key={`${d.trackId ?? 'na'}-${idx}`}>
-                            <td className="px-3 py-1.5 font-semibold text-teal-800">
-                              {d.trackId !== null ? `#${d.trackId}` : '—'}
-                            </td>
-                            <td className="px-3 py-1.5">{d.category}</td>
-                            <td className="px-3 py-1.5">{Math.round(d.confidence * 100)}%</td>
-                            <td className="px-3 py-1.5 text-slate-500">
-                              [{d.bboxNorm.x1.toFixed(2)}, {d.bboxNorm.y1.toFixed(2)},{' '}
-                              {d.bboxNorm.x2.toFixed(2)}, {d.bboxNorm.y2.toFixed(2)}]
-                            </td>
-                            <td className="px-3 py-1.5">
-                              {d.crossedLine ? (
-                                <span className="font-semibold text-emerald-700">
-                                  YES ({d.crossDirection})
-                                </span>
-                              ) : (
-                                <span className="text-slate-400">No</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                        {activePreview.detections.length === 0 && (
-                          <tr>
-                            <td colSpan={5} className="px-3 py-4 text-center text-slate-500">
-                              No vehicles detected in this frame at{' '}
-                              {Math.round(result.parameters.confidenceThreshold * 100)}% threshold.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
+            {result && (
+              <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-[#EEF3F8] p-0.5 text-[11px] font-semibold">
+                {processedVideoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setVideoViewMode('processed')}
+                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                      videoViewMode === 'processed' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Processed
+                  </button>
+                )}
+                {originalVideoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setVideoViewMode('original')}
+                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                      videoViewMode === 'original' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Original
+                  </button>
+                )}
+                {processedVideoUrl && originalVideoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setVideoViewMode('side_by_side')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 cursor-pointer ${
+                      videoViewMode === 'side_by_side' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <Columns2 className="h-3 w-3" aria-hidden="true" />
+                    Side-by-Side
+                  </button>
+                )}
+                {result.previewFrames.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setVideoViewMode('frames')}
+                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                      videoViewMode === 'frames' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Frames ({result.previewFrames.length})
+                  </button>
                 )}
               </div>
+            )}
+          </div>
+
+          {result ? (
+            videoViewMode === 'processed' && processedVideoUrl && !processedVideoFailed ? (
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
+                <video
+                  key={processedVideoUrl}
+                  src={processedVideoUrl}
+                  controls
+                  playsInline
+                  onError={() => {
+                    setProcessedVideoFailed(true);
+                    setVideoViewMode('frames');
+                  }}
+                  className="max-h-[430px] w-full object-contain"
+                />
+              </div>
+            ) : videoViewMode === 'original' && originalVideoUrl ? (
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
+                <video
+                  key={originalVideoUrl}
+                  src={originalVideoUrl}
+                  controls
+                  playsInline
+                  className="max-h-[430px] w-full object-contain"
+                />
+              </div>
+            ) : videoViewMode === 'side_by_side' && processedVideoUrl && originalVideoUrl ? (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="space-y-1">
+                  <div className="text-[11px] font-semibold text-slate-600">Original Video</div>
+                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
+                    <video src={originalVideoUrl} controls playsInline className="aspect-video w-full object-contain" />
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[11px] font-semibold text-teal-700">Processed (Boxes + IDs)</div>
+                  <div className="overflow-hidden rounded-xl border border-teal-300 bg-slate-950">
+                    <video
+                      src={processedVideoUrl}
+                      controls
+                      playsInline
+                      onError={() => setProcessedVideoFailed(true)}
+                      className="aspect-video w-full object-contain"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : activePreview ? (
+              <div className="space-y-3">
+                {processedVideoFailed && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+                    Browser could not play the encoded MP4 stream directly — showing annotated JPEG frames below.
+                  </div>
+                )}
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
+                  <img
+                    src={activePreview.imageDataUrl}
+                    alt={`Annotated frame ${activePreview.frameIndex}`}
+                    className="h-auto w-full object-contain"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-2 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPlayingFrames((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-md bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                    >
+                      {playingFrames ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                      <span>{playingFrames ? 'Pause' : 'Play'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFrameCursor((p) => Math.max(0, p - 1))}
+                      aria-label="Previous frame"
+                      className="rounded border border-slate-200 bg-white p-1 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFrameCursor((p) => Math.min(result.previewFrames.length - 1, p + 1))
+                      }
+                      aria-label="Next frame"
+                      className="rounded border border-slate-200 bg-white p-1 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0, result.previewFrames.length - 1)}
+                    value={frameCursor}
+                    onChange={(e) => setFrameCursor(Number(e.target.value))}
+                    className="flex-1 accent-teal-600"
+                  />
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-700">
+                    {frameCursor + 1}/{result.previewFrames.length} (t={activePreview.timestampSec}s)
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="flex min-h-[280px] flex-1 items-center justify-center rounded-xl border border-dashed border-slate-200 bg-[#F7F9FC] p-6 text-xs text-slate-500">
+                No annotated preview available for this job.
+              </div>
+            )
+          ) : previewUrl ? (
+            <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
+              <video
+                src={previewUrl}
+                controls
+                playsInline
+                className="max-h-[420px] w-full object-contain"
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  setVideoMeta({
+                    width: v.videoWidth,
+                    height: v.videoHeight,
+                    durationSec: v.duration,
+                  });
+                }}
+                onError={() => {
+                  setValidationError(
+                    'Browser could not decode this MP4 video (file may be corrupted or use an unsupported codec).',
+                  );
+                }}
+              />
+              <div
+                className="pointer-events-none absolute inset-x-0 border-t-2 border-dashed border-amber-400"
+                style={{ top: `${lineY * 100}%` }}
+              >
+                <span className="ml-2 -mt-5 inline-block rounded bg-slate-900/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                  Virtual Counting Line ({Math.round(lineY * 100)}%)
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="flex min-h-[340px] flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-[#F7F9FC] p-6 text-center">
+              <Film className="h-10 w-10 text-slate-300" aria-hidden="true" />
+              <p className="mt-3 text-sm font-semibold text-slate-700">
+                No traffic video uploaded yet
+              </p>
+              <p className="mt-1 max-w-sm text-xs text-slate-500">
+                Upload an authorized MP4 traffic clip to preview it, position the virtual counting
+                line, and run real YOLO vehicle detection, ByteTrack tracking, and number-plate OCR.
+              </p>
             </div>
           )}
         </div>
+      </div>
+
+      {/* =================================================================== */}
+      {/* RESULTS DASHBOARD (Only shown after real backend inference)          */}
+      {/* =================================================================== */}
+      {result && (
+        <div className="space-y-5">
+          {/* A. Video Analysis Summary + E. Export & Data Retention */}
+          <div className="panel-surface rounded-xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-display text-sm font-bold text-slate-900">
+                  A. Video Analysis Summary
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Real inference output from backend job{' '}
+                  <span className="font-mono text-slate-700">{result.jobId ?? 'sync'}</span> ·
+                  Processed in {result.processingTimeSec}s on {result.device.toUpperCase()}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Export CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Export JSON
+                </button>
+                {onSendToSimulation && (
+                  <button
+                    type="button"
+                    onClick={() => onSendToSimulation(result.simulationPayload)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                  >
+                    <span>Send to 3D Simulation</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+                {result.jobId && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteJobData()}
+                    disabled={deletingJob}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{deletingJob ? 'Deleting...' : 'Delete Stored Data'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+              <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] p-3">
+                <div className="text-[10px] font-semibold text-slate-500">Uploaded Filename</div>
+                <div className="mt-1 truncate font-mono font-semibold text-slate-900">
+                  {result.filename}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] p-3">
+                <div className="text-[10px] font-semibold text-slate-500">Video Duration</div>
+                <div className="mt-1 font-mono font-semibold text-slate-900 tabular-nums">
+                  {formatDuration(result.videoMetadata.durationSec)}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  {result.videoMetadata.processedFrames} sampled frames ({result.videoMetadata.sampleFps} FPS)
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] p-3">
+                <div className="text-[10px] font-semibold text-slate-500">Resolution &amp; FPS</div>
+                <div className="mt-1 font-mono font-semibold text-slate-900 tabular-nums">
+                  {result.videoMetadata.width}×{result.videoMetadata.height} @{' '}
+                  {result.videoMetadata.sourceFps} FPS
+                </div>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
+                <div className="text-[10px] font-semibold text-emerald-800">Processing Status</div>
+                <div className="mt-1 inline-flex items-center gap-1 font-mono font-bold text-emerald-900">
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Completed ({result.processingTimeSec}s)
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* B. Vehicle Statistics */}
+          <div className="panel-surface rounded-xl p-5">
+            <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-display text-sm font-bold text-slate-900">
+                  B. Vehicle Statistics
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Distinguishes ByteTrack unique vehicle estimates from verified virtual-line
+                  crossings and raw per-frame detections.
+                </p>
+              </div>
+              <span className="rounded border border-slate-200 bg-[#F7F9FC] px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                TRACKER: {result.trackerName ?? (result.trackingEnabled ? 'ByteTrack' : 'Detect Only')}
+              </span>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-4">
+                <div className="text-[11px] font-semibold text-teal-800">
+                  Total Unique Tracked
+                </div>
+                <div className="mt-1 font-display text-2xl font-bold text-slate-900 tabular-nums">
+                  {result.summary.uniqueTrackedVehicles}
+                </div>
+                <div className="mt-0.5 text-[10px] text-teal-900/75">
+                  Tracking estimate (distinct IDs)
+                </div>
+              </div>
+              {(['Car', 'Motorcycle', 'Bus', 'Truck'] as const).map((cls) => (
+                <div key={cls} className="rounded-xl border border-slate-200 bg-[#F7F9FC] p-4">
+                  <div className="text-[11px] font-semibold text-slate-600">{cls}s</div>
+                  <div className="mt-1 font-display text-2xl font-bold text-slate-900 tabular-nums">
+                    {uniqueByClass?.[cls] ?? 0}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-slate-500 tabular-nums">
+                    {result.summary.crossedByClass[cls]} line crossings ·{' '}
+                    {result.summary.detectionsByClass[cls]} frame boxes
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-4 rounded-lg border border-slate-200 bg-[#F7F9FC] px-4 py-2.5 text-[11px] text-slate-600">
+              <span>
+                <strong className="text-slate-900 tabular-nums">
+                  {result.summary.totalCrossedLine}
+                </strong>{' '}
+                verified line crossings (Down: {result.summary.crossedDown}, Up:{' '}
+                {result.summary.crossedUp})
+              </span>
+              <span>·</span>
+              <span>
+                <strong className="text-slate-900 tabular-nums">
+                  {result.summary.totalFrameDetections}
+                </strong>{' '}
+                total raw frame detections
+              </span>
+              <span>·</span>
+              <span>
+                Peak/frame:{' '}
+                <strong className="text-slate-900 tabular-nums">
+                  {result.summary.peakVehiclesInFrame}
+                </strong>
+              </span>
+              <span>·</span>
+              <span>
+                Avg density:{' '}
+                <strong className="text-teal-700 tabular-nums">
+                  {result.summary.avgTrafficDensityPercent}%
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          {/* C. Number Plate Results */}
+          <div className="panel-surface rounded-xl p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <ScanText className="h-4 w-4 text-teal-600" aria-hidden="true" />
+                  <h3 className="font-display text-sm font-bold text-slate-900">
+                    C. Number Plate Detection &amp; OCR Results ({plateResults.length})
+                  </h3>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {result.platePipeline?.statusNote ?? 'Plate detection status unavailable.'} · No
+                  government registry or owner lookup performed.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-[#EEF3F8] p-0.5 text-[11px] font-semibold">
+                {(['All', 'Recognized (Verify)', 'Needs Manual Review', 'Unreadable'] as const).map(
+                  (f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setPlateFilter(f)}
+                      className={`rounded-md px-2.5 py-1 cursor-pointer whitespace-nowrap ${
+                        plateFilter === f ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {f === 'Recognized (Verify)' ? 'Recognized' : f === 'Needs Manual Review' ? 'Manual Review' : f}
+                    </button>
+                  ),
+                )}
+              </div>
+            </div>
+
+            <div className="mt-3 flex items-start gap-2 rounded-lg border border-slate-200 bg-[#F7F9FC] px-3 py-2 text-[11px] text-slate-600">
+              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-600" aria-hidden="true" />
+              <span>
+                <strong>Privacy &amp; Accuracy Safeguard:</strong> Unreadable or blurry plates are
+                marked <code className="font-mono text-slate-800">Unreadable</code> without guessing.
+                Low-confidence reads preserve exact OCR text for manual review. All plate crops are
+                stored temporarily and can be deleted immediately above.
+              </span>
+            </div>
+
+            {filteredPlates.length === 0 ? (
+              <div className="mt-4 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-[#F7F9FC] px-4 py-8 text-center text-xs text-slate-500">
+                <Info className="h-5 w-5 text-slate-400" aria-hidden="true" />
+                <p className="mt-2 font-semibold text-slate-700">
+                  {plateResults.length === 0
+                    ? result.platePipeline?.ran
+                      ? 'No visible number plates were detected in the sampled frames.'
+                      : `Plate pipeline did not run: ${result.platePipeline?.statusNote ?? 'disabled or model missing'}.`
+                    : `No plate records match "${plateFilter}".`}
+                </p>
+              </div>
+            ) : (
+              <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full min-w-[780px] text-left text-xs">
+                  <thead className="bg-[#EEF3F8] text-[11px] text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold">Track ID</th>
+                      <th className="px-3 py-2 font-semibold">Vehicle</th>
+                      <th className="px-3 py-2 font-semibold">Plate Text (Audit)</th>
+                      <th className="px-3 py-2 font-semibold">OCR Conf.</th>
+                      <th className="px-3 py-2 font-semibold">Timestamp</th>
+                      <th className="px-3 py-2 font-semibold">Plate Crop</th>
+                      <th className="px-3 py-2 font-semibold">Review Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredPlates.map((p) => (
+                      <tr key={p.plateId} className="hover:bg-[#F7F9FC]">
+                        <td className="px-3 py-2.5 font-mono font-semibold text-teal-800">
+                          {p.trackId !== null ? `#${p.trackId}` : 'Untracked'}
+                        </td>
+                        <td className="px-3 py-2.5 font-medium text-slate-800">
+                          {p.vehicleCategory}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="font-mono text-sm font-bold text-slate-900">
+                            {p.plateText}
+                          </div>
+                          {p.rawOcrText && p.rawOcrText !== p.plateText && (
+                            <div className="font-mono text-[10px] text-slate-500">
+                              Raw: {p.rawOcrText}
+                            </div>
+                          )}
+                          <div className="text-[10px] text-slate-500">{p.qualityNote}</div>
+                        </td>
+                        <td className="px-3 py-2.5 font-mono tabular-nums text-slate-700">
+                          {Math.round(p.ocrConfidence * 100)}%
+                          <div className="text-[10px] text-slate-400">
+                            sharp {p.sharpness}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 font-mono tabular-nums text-slate-600">
+                          {p.timestampSec.toFixed(2)}s
+                          <div className="text-[10px] text-slate-400">frame #{p.frameIndex}</div>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {p.cropUrl ? (
+                            <button
+                              type="button"
+                              onClick={() => setZoomPlate(p)}
+                              className="overflow-hidden rounded border border-slate-200 bg-slate-900 p-0.5 hover:border-teal-500 cursor-pointer"
+                              title="Click to inspect full plate crop"
+                            >
+                              <img
+                                src={p.cropUrl}
+                                alt={`Plate crop for ${p.plateId}`}
+                                className="h-9 w-24 object-contain"
+                              />
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`inline-flex rounded border px-2 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap ${
+                              p.reviewStatus === 'Recognized (Verify)'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                : p.reviewStatus === 'Needs Manual Review'
+                                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                  : 'border-slate-300 bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {p.reviewStatus}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
-      {/* =================================================================== */}
-      {/* MODE 2: PRESERVED SIMULATED CAMERA FEED DEMO                        */}
-      {/* =================================================================== */}
-      {viewMode === 'demo_sim' && (
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-700">
-            <div className="flex items-start gap-2.5">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" aria-hidden="true" />
-              <p className="leading-relaxed">
-                <strong className="font-semibold text-slate-900">
-                  Simulated camera feed demo:
-                </strong>{' '}
-                Bounding boxes, labels, and confidence values below are synthetic demonstration
-                annotations — not outputs from the uploaded video or live YOLO inference.
-              </p>
-            </div>
-            <span className="shrink-0 rounded border border-blue-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-800">
-              SOURCE: SIMULATED DEMO
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <select
-                aria-label="Select reference camera"
-                value={camera.id}
-                onChange={(e) => {
-                  setCameraId(e.target.value);
-                  setSelectedBox(null);
-                }}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
-              >
-                {cameras.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code} · {c.name}
-                  </option>
-                ))}
-              </select>
-
-              <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-[#EEF3F8] p-1">
-                {DEMO_CLASSES.map((cls) => (
-                  <button
-                    key={cls}
-                    type="button"
-                    onClick={() => setSelectedClass(cls)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      selectedClass === cls
-                        ? 'bg-white text-teal-800 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {cls}
-                  </button>
-                ))}
+      {/* Plate Crop Zoom Modal */}
+      {zoomPlate && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => setZoomPlate(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h4 className="font-display text-sm font-bold text-slate-900">
+                  Plate Crop Audit · {zoomPlate.plateId}
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  {zoomPlate.trackId !== null ? `Track #${zoomPlate.trackId}` : 'Untracked'} ·{' '}
+                  {zoomPlate.vehicleCategory} · t={zoomPlate.timestampSec.toFixed(2)}s
+                </p>
               </div>
-            </div>
-
-            <div className="flex items-center gap-4">
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-                <span>Min confidence</span>
-                <input
-                  type="range"
-                  min={0.7}
-                  max={0.95}
-                  step={0.01}
-                  value={minConfidence}
-                  onChange={(e) => setMinConfidence(Number(e.target.value))}
-                  className="w-24 accent-teal-600"
-                />
-                <span className="w-10 font-mono font-semibold tabular-nums text-slate-900">
-                  {Math.round(minConfidence * 100)}%
-                </span>
-              </label>
               <button
                 type="button"
-                onClick={() => setShowBoxes((v) => !v)}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                onClick={() => setZoomPlate(null)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                aria-label="Close modal"
               >
-                {showBoxes ? (
-                  <Eye className="h-3.5 w-3.5 text-teal-600" aria-hidden="true" />
-                ) : (
-                  <EyeOff className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                )}
-                <span>{showBoxes ? 'Overlay On' : 'Overlay Off'}</span>
+                <X className="h-4 w-4" />
               </button>
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-            <div className="xl:col-span-8">
-              <CameraViewport
-                camera={camera}
-                showDemoBoxes={showBoxes}
-                filteredClass={selectedClass}
-                minConfidence={minConfidence}
-                onSelectBox={(b) => setSelectedBox(b)}
-              />
-            </div>
-
-            <div className="panel-surface rounded-xl p-5 xl:col-span-4">
-              <h2 className="font-display text-sm font-bold text-slate-900">
-                Annotation inspector ({matchingBoxes.length})
-              </h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Click any bounding box on the scene or a row below to inspect simulated attributes.
-              </p>
-
-              {selectedBox ? (
-                <div className="mt-4 rounded-lg border border-teal-200 bg-teal-50/50 p-4 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-display text-sm font-bold text-slate-900">
-                      {selectedBox.label}
-                    </span>
-                    <span className="font-mono font-semibold text-teal-700">
-                      {Math.round(selectedBox.confidence * 100)}% demo
-                    </span>
-                  </div>
-                  <dl className="mt-3 space-y-2 text-slate-700">
-                    <div className="flex justify-between">
-                      <dt className="text-slate-500">Object ID</dt>
-                      <dd className="font-mono font-semibold">{selectedBox.id.toUpperCase()}</dd>
-                    </div>
-                    <div className="flex justify-between">
-                      <dt className="text-slate-500">Estimated speed (sim)</dt>
-                      <dd className="font-mono font-semibold tabular-nums">
-                        {selectedBox.speedKmh} km/h
-                      </dd>
-                    </div>
-                    <div className="flex justify-between">
-                      <dt className="text-slate-500">Bounding region</dt>
-                      <dd className="font-mono tabular-nums">
-                        {selectedBox.x}%, {selectedBox.y}%
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              ) : (
-                <div className="mt-4 rounded-lg border border-slate-200 bg-[#EEF3F8] p-4 text-xs text-slate-500">
-                  No box selected yet.
-                </div>
-              )}
-
-              <div className="mt-4 max-h-64 overflow-y-auto">
-                {matchingBoxes.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-slate-500">
-                    No demo annotations match the current filter.
-                  </p>
-                ) : (
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="py-2 font-semibold">Class</th>
-                        <th className="py-2 text-right font-semibold">Conf.</th>
-                        <th className="py-2 text-right font-semibold">Speed</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {matchingBoxes.map((b) => (
-                        <tr
-                          key={b.id}
-                          onClick={() => setSelectedBox(b)}
-                          className={`cursor-pointer transition-colors hover:bg-[#F7F9FC] ${
-                            selectedBox?.id === b.id ? 'bg-teal-50 text-teal-900' : 'text-slate-700'
-                          }`}
-                        >
-                          <td className="py-2 font-semibold">{b.label}</td>
-                          <td className="py-2 text-right font-mono tabular-nums">
-                            {Math.round(b.confidence * 100)}%
-                          </td>
-                          <td className="py-2 text-right font-mono tabular-nums">
-                            {b.speedKmh} km/h
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
+            {zoomPlate.cropUrl && (
+              <div className="mt-4 flex justify-center rounded-lg border border-slate-200 bg-slate-950 p-4">
+                <img
+                  src={zoomPlate.cropUrl}
+                  alt={`Zoomed plate ${zoomPlate.plateId}`}
+                  className="max-h-48 w-auto object-contain"
+                />
               </div>
-            </div>
+            )}
+            <dl className="mt-4 space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <dt className="text-slate-500">Recognized Text</dt>
+                <dd className="font-mono font-bold text-slate-900">{zoomPlate.plateText}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-500">Raw OCR Output</dt>
+                <dd className="font-mono text-slate-700">{zoomPlate.rawOcrText || '(empty)'}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-500">OCR Confidence</dt>
+                <dd className="font-mono text-slate-700">
+                  {(zoomPlate.ocrConfidence * 100).toFixed(1)}%
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-500">Detector Confidence</dt>
+                <dd className="font-mono text-slate-700">
+                  {(zoomPlate.detectorConfidence * 100).toFixed(1)}%
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-500">Engine / Variant</dt>
+                <dd className="font-mono text-slate-700">
+                  {zoomPlate.ocrEngine} ({zoomPlate.preprocessVariant})
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-500">Crop Dimensions</dt>
+                <dd className="font-mono text-slate-700">
+                  {zoomPlate.cropSize.width}×{zoomPlate.cropSize.height}px
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-500">Audit Note</dt>
+                <dd className="text-right text-slate-600">{zoomPlate.qualityNote}</dd>
+              </div>
+            </dl>
           </div>
         </div>
       )}

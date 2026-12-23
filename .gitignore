@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+cv_service/.venv/
+cv_service/__pycache__/
+cv_service/models/*.pt
+cv_service/models/*.part
+

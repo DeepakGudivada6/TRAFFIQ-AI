@@ -3,6 +3,7 @@ export type NavPageId =
   | 'monitoring'
   | 'simulation'
   | 'comparison'
+  | 'detection'
   | 'violations'
   | 'challan'
   | 'emergency'
