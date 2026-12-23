@@ -3433,6 +3433,34 @@ export class TrafficNetworkSceneController {
     this.signalGlowTex = null;
     for (const m of this.signalHaloMats) m.dispose();
     this.signalHaloMats = [];
+    const disposedGeoms = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    const disposedTexs = new Set<THREE.Texture>();
+    this.scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry && !disposedGeoms.has(mesh.geometry)) {
+        disposedGeoms.add(mesh.geometry);
+        mesh.geometry.dispose();
+      }
+      const mats = Array.isArray(mesh.material)
+        ? mesh.material
+        : mesh.material
+          ? [mesh.material]
+          : [];
+      for (const mat of mats) {
+        if (disposedMats.has(mat)) continue;
+        disposedMats.add(mat);
+        const mRec = mat as unknown as Record<string, unknown>;
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap', 'aoMap', 'bumpMap']) {
+          const tex = mRec[k];
+          if (tex && tex instanceof THREE.Texture && !disposedTexs.has(tex)) {
+            disposedTexs.add(tex);
+            tex.dispose();
+          }
+        }
+        mat.dispose();
+      }
+    });
     if (this.scene.environment) {
       this.scene.environment.dispose();
       this.scene.environment = null;

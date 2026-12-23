@@ -1365,8 +1365,8 @@ async function startServer() {
   app.get('/api/cv/jobs', async (_req, res) => {
     const baseUrl = getCvServiceBaseUrl();
     try {
-      const upstream = await fetch(`${baseUrl}/jobs`, { headers: getCvApiKeyHeaders() });
-      const data = await upstream.json();
+      const upstream = await fetchCvUpstream(`${baseUrl}/jobs`, { headers: getCvApiKeyHeaders() });
+      const data = await readJsonSafe(upstream);
       res.status(upstream.status).json(data);
     } catch {
       res.status(503).json({
@@ -1385,8 +1385,8 @@ async function startServer() {
     }
     const baseUrl = getCvServiceBaseUrl();
     try {
-      const upstream = await fetch(`${baseUrl}/jobs/${jobId}`, { headers: getCvApiKeyHeaders() });
-      const data = await upstream.json();
+      const upstream = await fetchCvUpstream(`${baseUrl}/jobs/${jobId}`, { headers: getCvApiKeyHeaders() });
+      const data = await readJsonSafe(upstream);
       res.status(upstream.status).json(data);
     } catch {
       res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
@@ -1401,8 +1401,8 @@ async function startServer() {
     }
     const baseUrl = getCvServiceBaseUrl();
     try {
-      const upstream = await fetch(`${baseUrl}/jobs/${jobId}/result`, { headers: getCvApiKeyHeaders() });
-      const data = await upstream.json();
+      const upstream = await fetchCvUpstream(`${baseUrl}/jobs/${jobId}/result`, { headers: getCvApiKeyHeaders() }, 30_000);
+      const data = await readJsonSafe(upstream);
       res.status(upstream.status).json(rewriteCvResultUrls(data));
     } catch {
       res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
@@ -1421,7 +1421,11 @@ async function startServer() {
       headers.Range = req.headers.range;
     }
     try {
-      const upstream = await fetch(`${baseUrl}/jobs/${jobId}/video/${variant}`, { headers });
+      const upstream = await fetchCvUpstream(
+        `${baseUrl}/jobs/${jobId}/video/${variant}`,
+        { headers },
+        60_000,
+      );
       res.status(upstream.status);
       for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition']) {
         const val = upstream.headers.get(h);
@@ -1432,9 +1436,24 @@ async function startServer() {
         return;
       }
       const { Readable } = await import('stream');
-      Readable.fromWeb(upstream.body as unknown as import('stream/web').ReadableStream).pipe(res);
+      const nodeStream = Readable.fromWeb(upstream.body as unknown as import('stream/web').ReadableStream);
+      const cleanup = () => {
+        if (!nodeStream.destroyed) nodeStream.destroy();
+      };
+      req.on('close', cleanup);
+      nodeStream.on('error', () => {
+        cleanup();
+        if (!res.headersSent) {
+          res.status(502).json({ error: 'Video stream interrupted.' });
+        } else {
+          res.end();
+        }
+      });
+      nodeStream.pipe(res);
     } catch {
-      res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
+      if (!res.headersSent) {
+        res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
+      }
     }
   }
 
@@ -1454,9 +1473,10 @@ async function startServer() {
     }
     const baseUrl = getCvServiceBaseUrl();
     try {
-      const upstream = await fetch(`${baseUrl}/jobs/${jobId}/plates/${plateFile}`, {
-        headers: getCvApiKeyHeaders(),
-      });
+      const upstream = await fetchCvUpstream(
+        `${baseUrl}/jobs/${jobId}/plates/${plateFile}`,
+        { headers: getCvApiKeyHeaders() },
+      );
       if (!upstream.ok) {
         res.status(upstream.status).json({ error: 'Plate crop not available.' });
         return;
@@ -1478,11 +1498,11 @@ async function startServer() {
     }
     const baseUrl = getCvServiceBaseUrl();
     try {
-      const upstream = await fetch(`${baseUrl}/jobs/${jobId}/cancel`, {
+      const upstream = await fetchCvUpstream(`${baseUrl}/jobs/${jobId}/cancel`, {
         method: 'POST',
         headers: getCvApiKeyHeaders(),
       });
-      const data = await upstream.json();
+      const data = await readJsonSafe(upstream);
       res.status(upstream.status).json(data);
     } catch {
       res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
@@ -1497,11 +1517,11 @@ async function startServer() {
     }
     const baseUrl = getCvServiceBaseUrl();
     try {
-      const upstream = await fetch(`${baseUrl}/jobs/${jobId}`, {
+      const upstream = await fetchCvUpstream(`${baseUrl}/jobs/${jobId}`, {
         method: 'DELETE',
         headers: getCvApiKeyHeaders(),
       });
-      const data = await upstream.json();
+      const data = await readJsonSafe(upstream);
       res.status(upstream.status).json(data);
     } catch {
       res.status(503).json({ error: 'Live Backend Not Connected', serviceOffline: true });
@@ -1517,9 +1537,11 @@ async function startServer() {
     const fmt = req.query.format === 'csv' ? 'csv' : 'json';
     const baseUrl = getCvServiceBaseUrl();
     try {
-      const upstream = await fetch(`${baseUrl}/jobs/${jobId}/export?format=${fmt}`, {
-        headers: getCvApiKeyHeaders(),
-      });
+      const upstream = await fetchCvUpstream(
+        `${baseUrl}/jobs/${jobId}/export?format=${fmt}`,
+        { headers: getCvApiKeyHeaders() },
+        30_000,
+      );
       if (!upstream.ok) {
         const text = await upstream.text();
         res.status(upstream.status).json({ error: text || 'Export failed.' });

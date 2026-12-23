@@ -160,32 +160,34 @@ export function DetectionPage({ onNotify, onSendToSimulation }: DetectionPagePro
     };
   }, [previewUrl]);
 
+  const activeJobId = activeJob?.jobId ?? null;
+  const activeJobIsRunning = Boolean(
+    activeJob &&
+      (activeJob.status === 'queued' ||
+        activeJob.status === 'validating' ||
+        activeJob.status === 'processing' ||
+        activeJob.status === 'encoding'),
+  );
+
   // Poll job status while active
   useEffect(() => {
-    if (!activeJob) {
-      clearPolling();
-      return;
-    }
-    const isRunning =
-      activeJob.status === 'queued' ||
-      activeJob.status === 'validating' ||
-      activeJob.status === 'processing' ||
-      activeJob.status === 'encoding';
-    if (!isRunning) {
+    if (!activeJobId || !activeJobIsRunning) {
       clearPolling();
       return;
     }
 
+    let cancelled = false;
     clearPolling();
-    const jobId = activeJob.jobId;
     pollTimerRef.current = window.setInterval(() => {
       void (async () => {
         try {
-          const next = await fetchCvJobStatus(jobId);
+          const next = await fetchCvJobStatus(activeJobId);
+          if (cancelled) return;
           setActiveJob(next);
           if (next.status === 'completed') {
             clearPolling();
-            const fullResult = await fetchCvJobResult(jobId);
+            const fullResult = await fetchCvJobResult(activeJobId);
+            if (cancelled) return;
             setResult(fullResult);
             setFrameCursor(0);
             setProcessedVideoFailed(false);
@@ -202,6 +204,7 @@ export function DetectionPage({ onNotify, onSendToSimulation }: DetectionPagePro
             onNotify?.('Video analysis cancelled.', 'info');
           }
         } catch (err) {
+          if (cancelled) return;
           clearPolling();
           setAnalysisError(
             err instanceof Error
@@ -212,8 +215,11 @@ export function DetectionPage({ onNotify, onSendToSimulation }: DetectionPagePro
       })();
     }, 1100);
 
-    return () => clearPolling();
-  }, [activeJob, clearPolling, onNotify]);
+    return () => {
+      cancelled = true;
+      clearPolling();
+    };
+  }, [activeJobId, activeJobIsRunning, clearPolling, onNotify]);
 
   // Auto-playback for annotated preview frames fallback
   useEffect(() => {

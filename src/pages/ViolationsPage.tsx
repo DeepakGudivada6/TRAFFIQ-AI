@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -162,6 +162,11 @@ export function ViolationsPage({
   const [newType, setNewType] = useState<ViolationCategory>('Possible Triple-Riding');
   const [newVehicleId, setNewVehicleId] = useState('');
   const [newCameraId, setNewCameraId] = useState(cameras[0]?.id ?? '');
+  useEffect(() => {
+    if (!newCameraId && cameras.length > 0) {
+      setNewCameraId(cameras[0].id);
+    }
+  }, [cameras, newCameraId]);
   const [newSignalState, setNewSignalState] = useState<SignalPhase>('RED');
   const [newConfidence, setNewConfidence] = useState(0.76);
   const [newRiderCount, setNewRiderCount] = useState(3);

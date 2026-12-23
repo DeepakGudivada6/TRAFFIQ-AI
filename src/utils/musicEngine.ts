@@ -679,11 +679,19 @@ class MusicEngine {
     if (!force && nowMs - this.entrancePlayedAt < 3500) return;
     this.entrancePlayedAt = nowMs;
 
-    this.unlocked = true;
     const ctx = this.ensureContext();
     if (!ctx || !this.busGain) return;
     if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => undefined);
+      ctx
+        .resume()
+        .then(() => {
+          this.unlocked = true;
+        })
+        .catch(() => {
+          this.unlocked = false;
+        });
+    } else {
+      this.unlocked = true;
     }
 
     const now = ctx.currentTime;

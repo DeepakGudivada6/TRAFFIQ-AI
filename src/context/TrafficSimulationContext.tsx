@@ -459,6 +459,8 @@ export function TrafficSimulationProvider({
         setSelectedSessionId((prev) =>
           data.sessions.some((s) => s.sessionId === prev) ? prev : data.sessions[0].sessionId,
         );
+      } else {
+        setSelectedSessionId('');
       }
     } catch (err) {
       setAnalyticsError(

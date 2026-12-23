@@ -136,7 +136,9 @@ export function ChallanDemoPage({
     const a = document.createElement('a');
     a.href = url;
     a.download = `${activeChallan.challanId}.json`;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     URL.revokeObjectURL(url);
     onNotify(`Exported ${activeChallan.challanId} as demo JSON.`, 'success');
   };
@@ -185,7 +187,9 @@ export function ChallanDemoPage({
     const a = document.createElement('a');
     a.href = url;
     a.download = 'traffiq-demo-challans.csv';
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     URL.revokeObjectURL(url);
     onNotify('Exported demonstration challan register (CSV).', 'success');
   };

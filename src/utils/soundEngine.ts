@@ -152,9 +152,11 @@ function createToneEnvelope(
   osc.stop(opts.startTime + opts.duration + 0.02);
 }
 
-let HORN_SAT_CURVE: Float32Array<ArrayBuffer> | null = null;
+const HORN_SAT_CURVES = new Map<number, Float32Array<ArrayBuffer>>();
 function getHornSaturationCurve(drive = 2.4): Float32Array<ArrayBuffer> {
-  if (HORN_SAT_CURVE) return HORN_SAT_CURVE;
+  const key = Math.round(drive * 100);
+  const existing = HORN_SAT_CURVES.get(key);
+  if (existing) return existing;
   const n = 256;
   const buf = new ArrayBuffer(n * 4);
   const curve = new Float32Array(buf);
@@ -162,7 +164,7 @@ function getHornSaturationCurve(drive = 2.4): Float32Array<ArrayBuffer> {
     const x = (i * 2) / (n - 1) - 1;
     curve[i] = Math.tanh(x * drive) / Math.tanh(drive);
   }
-  HORN_SAT_CURVE = curve;
+  HORN_SAT_CURVES.set(key, curve);
   return curve;
 }
 
@@ -1663,6 +1665,11 @@ class SoundEngine {
           // already stopped
         }
         this.activeVoices.delete(oldest);
+        for (const [k, v] of this.activeById.entries()) {
+          if (v === oldest) {
+            this.activeById.delete(k);
+          }
+        }
       }
     }
 
@@ -1693,17 +1700,20 @@ class SoundEngine {
         const src = ctx.createBufferSource();
         src.buffer = buffer;
 
+        const createdNodes: AudioNode[] = [];
         let tailNode: AudioNode = src;
         if (Math.abs(gainScale - 1.0) > 0.01) {
           const vg = ctx.createGain();
           vg.gain.setValueAtTime(gainScale, ctx.currentTime);
           tailNode.connect(vg);
+          createdNodes.push(vg);
           tailNode = vg;
         }
         if (Math.abs(panVal) > 0.02 && typeof ctx.createStereoPanner === 'function') {
           const panner = ctx.createStereoPanner();
           panner.pan.setValueAtTime(panVal, ctx.currentTime);
           tailNode.connect(panner);
+          createdNodes.push(panner);
           tailNode = panner;
         }
         tailNode.connect(this.masterGain);
@@ -1720,7 +1730,7 @@ class SoundEngine {
           }
           try {
             src.disconnect();
-            if (tailNode !== src) tailNode.disconnect();
+            for (const n of createdNodes) n.disconnect();
           } catch {
             // already disconnected
           }

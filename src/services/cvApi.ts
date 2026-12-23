@@ -153,7 +153,7 @@ export async function createSampleAnalysisJob(
       enablePlates: params.enablePlates !== false,
     }),
   });
-  const data = (await res.json()) as CvJobStatus & { error?: string; detail?: string };
+  const data = (await res.json().catch(() => ({}))) as CvJobStatus & { error?: string; detail?: string };
   if (!res.ok) {
     throw new Error(
       data.error ||
@@ -166,7 +166,7 @@ export async function createSampleAnalysisJob(
 
 export async function fetchCvJobStatus(jobId: string): Promise<CvJobStatus> {
   const res = await fetch(`/api/cv/jobs/${encodeURIComponent(jobId)}`);
-  const data = (await res.json()) as CvJobStatus & { error?: string; detail?: string };
+  const data = (await res.json().catch(() => ({}))) as CvJobStatus & { error?: string; detail?: string };
   if (!res.ok) {
     throw new Error(data.error || data.detail || `HTTP ${res.status}`);
   }
@@ -194,7 +194,7 @@ export async function cancelCvJob(jobId: string): Promise<CvJobStatus> {
   const res = await fetch(`/api/cv/jobs/${encodeURIComponent(jobId)}/cancel`, {
     method: 'POST',
   });
-  const data = (await res.json()) as CvJobStatus & { error?: string; detail?: string };
+  const data = (await res.json().catch(() => ({}))) as CvJobStatus & { error?: string; detail?: string };
   if (!res.ok) {
     throw new Error(data.error || data.detail || `HTTP ${res.status}`);
   }
@@ -237,7 +237,7 @@ export async function analyzeUploadedMp4(
     body: file,
   });
 
-  const data = (await res.json()) as CvAnalysisResult & { error?: string; detail?: string };
+  const data = (await res.json().catch(() => ({}))) as CvAnalysisResult & { error?: string; detail?: string };
   if (!res.ok) {
     throw new Error(data.error || data.detail || `Analysis failed (HTTP ${res.status})`);
   }
@@ -261,7 +261,7 @@ export async function analyzeSampleMp4(
     }),
   });
 
-  const data = (await res.json()) as CvAnalysisResult & { error?: string; detail?: string };
+  const data = (await res.json().catch(() => ({}))) as CvAnalysisResult & { error?: string; detail?: string };
   if (!res.ok) {
     throw new Error(data.error || data.detail || `Sample analysis failed (HTTP ${res.status})`);
   }
