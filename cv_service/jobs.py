@@ -57,6 +57,7 @@ class AnalysisJob:
     cancel_event: threading.Event = field(default_factory=threading.Event)
     result: Optional[Dict[str, Any]] = None
     file_size_bytes: int = 0
+    retention_seconds: int = DEFAULT_RETENTION_SECONDS
 
     def to_status_dict(self) -> Dict[str, Any]:
         elapsed = None
@@ -84,9 +85,9 @@ class AnalysisJob:
             "hasOriginalVideo": self.original_video_path.is_file()
             and self.original_video_path.stat().st_size > 1024,
             "retentionExpiresAt": (
-                self.completed_at + DEFAULT_RETENTION_SECONDS
+                self.completed_at + self.retention_seconds
                 if self.completed_at is not None
-                else self.created_at + DEFAULT_RETENTION_SECONDS
+                else self.created_at + self.retention_seconds
             ),
             "plateCount": (
                 len(self.result.get("plateResults", [])) if isinstance(self.result, dict) else 0
@@ -173,6 +174,7 @@ class JobManager:
             processed_video_path=work_dir / "processed.mp4",
             plates_dir=plates_dir,
             params=params,
+            retention_seconds=self.retention_seconds,
         )
         with self._lock:
             self._jobs[job_id] = job

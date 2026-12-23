@@ -125,6 +125,24 @@ def _encode_evidence_snapshot(
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
 
 
+import threading as _threading
+
+_MODEL_CACHE_LOCK = _threading.Lock()
+_CACHED_MODELS: Dict[str, Any] = {}
+
+
+def _get_cached_yolo(model_path: Path):
+    from ultralytics import YOLO  # type: ignore
+
+    key = str(model_path.resolve())
+    with _MODEL_CACHE_LOCK:
+        cached = _CACHED_MODELS.get(key)
+        if cached is None:
+            cached = YOLO(key)
+            _CACHED_MODELS[key] = cached
+        return cached
+
+
 def analyze_video_violations(
     video_path: Path,
     original_filename: str,
@@ -141,15 +159,15 @@ def analyze_video_violations(
     if not validate_mp4_magic_bytes(video_path):
         raise ValueError("Invalid MP4 file header.")
 
-    rt = get_runtime_status(explicit_model)
+    rt = get_runtime_status(explicit_model, include_internal_paths=True)
     if not rt["ready"]:
+        public_rt = {k: v for k, v in rt.items() if not k.startswith("_")}
         raise ModelUnavailableError(
             "Local YOLO model is not ready. Install OpenCV, Ultralytics, and official weights first.",
-            status=rt,
+            status=public_rt,
         )
 
     import cv2  # type: ignore
-    from ultralytics import YOLO  # type: ignore
 
     signal_state = signal_state.upper() if signal_state.upper() in ("RED", "AMBER", "GREEN") else "RED"
     expected_direction = "up" if expected_direction.lower() == "up" else "down"
@@ -157,9 +175,10 @@ def analyze_video_violations(
     conf_threshold = max(0.10, min(0.95, float(conf_threshold)))
     max_frames = max(10, min(600, int(max_frames)))
 
-    model = YOLO(str(rt["modelPath"]))
+    model_path = Path(rt["_modelPath"])
+    model = _get_cached_yolo(model_path)
     helmet_path = resolve_helmet_model_path(explicit_helmet_model)
-    helmet_model = YOLO(str(helmet_path)) if helmet_path else None
+    helmet_model = _get_cached_yolo(helmet_path) if helmet_path else None
     device = rt["device"]
     use_half = bool(rt["cudaAvailable"])
 
@@ -396,6 +415,7 @@ def analyze_video_violations(
                 else "Not installed — place a compatible helmet detector at cv_service/models/helmet.pt"
             ),
             "requiresHumanReviewAlways": True,
+            "eventsTruncated": len(events) >= 30,
             "events": events,
         }
     finally:

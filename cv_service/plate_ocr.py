@@ -668,11 +668,18 @@ class PlateRecognitionPipeline:
             )
 
             if existing is None:
+                if track_id is None and len(plate_observations) >= 200:
+                    continue
                 plate_id = f"plate_{next_plate_seq:04d}"
                 next_plate_seq += 1
                 crop_filename = f"{plate_id}.jpg"
                 crop_path = plates_dir / crop_filename
-                cv2_mod.imwrite(str(crop_path), crop, [int(cv2_mod.IMWRITE_JPEG_QUALITY), 92])
+                wrote = bool(
+                    cv2_mod.imwrite(str(crop_path), crop, [int(cv2_mod.IMWRITE_JPEG_QUALITY), 92])
+                )
+                if not wrote:
+                    logger.warning("Failed writing plate crop %s", crop_filename)
+                    continue
                 plate_observations[dedup_key] = PlateObservation(
                     plate_id=plate_id,
                     track_id=track_id,
@@ -708,7 +715,8 @@ class PlateRecognitionPipeline:
                     }
                 )
                 crop_path = plates_dir / existing.crop_filename
-                cv2_mod.imwrite(str(crop_path), crop, [int(cv2_mod.IMWRITE_JPEG_QUALITY), 92])
+                if not cv2_mod.imwrite(str(crop_path), crop, [int(cv2_mod.IMWRITE_JPEG_QUALITY), 92]):
+                    logger.warning("Failed updating plate crop %s", existing.crop_filename)
                 existing.vehicle_category = veh_cat
                 existing.plate_text = ocr_res["plateText"]
                 existing.raw_text = ocr_res["rawText"]

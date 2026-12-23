@@ -98,16 +98,22 @@ class PlateOcrUnitTests(unittest.TestCase):
 class JobManagerUnitTests(unittest.TestCase):
     def test_path_traversal_and_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
+            prev = os.environ.get("CV_TEMP_DIR")
             os.environ["CV_TEMP_DIR"] = tmp
-            jm = JobManager(retention_seconds=3600, max_jobs=4)
-            job = jm.create_job("sample.mp4", {"conf": 0.3})
-            self.assertIsNone(jm.get_job("../etc/passwd"))
-            self.assertIsNone(jm.resolve_plate_crop(job.job_id, "../secret.jpg"))
-            self.assertTrue(job.work_dir.is_dir())
-            self.assertTrue(jm.delete_job(job.job_id))
-            self.assertFalse(job.work_dir.exists())
-            self.assertIsNone(jm.get_job(job.job_id))
-            os.environ.pop("CV_TEMP_DIR", None)
+            try:
+                jm = JobManager(retention_seconds=3600, max_jobs=4)
+                job = jm.create_job("sample.mp4", {"conf": 0.3})
+                self.assertIsNone(jm.get_job("../etc/passwd"))
+                self.assertIsNone(jm.resolve_plate_crop(job.job_id, "../secret.jpg"))
+                self.assertTrue(job.work_dir.is_dir())
+                self.assertTrue(jm.delete_job(job.job_id))
+                self.assertFalse(job.work_dir.exists())
+                self.assertIsNone(jm.get_job(job.job_id))
+            finally:
+                if prev is None:
+                    os.environ.pop("CV_TEMP_DIR", None)
+                else:
+                    os.environ["CV_TEMP_DIR"] = prev
 
 
 class RealApiAndVideoInferenceTests(unittest.TestCase):

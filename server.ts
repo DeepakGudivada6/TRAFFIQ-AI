@@ -65,14 +65,15 @@ function getCvServiceBaseUrl(): string {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return 'http://127.0.0.1:8001';
     }
-    return parsed.origin;
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${cleanPath}`;
   } catch {
     return 'http://127.0.0.1:8001';
   }
 }
 
 const SAFE_JOB_ID_RE = /^[a-f0-9]{12,32}$/;
-const SAFE_PLATE_FILE_RE = /^plate_[0-9]{4}\.jpg$/;
+const SAFE_PLATE_FILE_RE = /^plate_[0-9]{4,}\.jpg$/;
 
 function rewriteCvResultUrls(payload: unknown): unknown {
   if (!payload || typeof payload !== 'object') return payload;
@@ -145,9 +146,16 @@ function resolveSafeSampleVideo(filename: string): string | null {
   const resolved = path.resolve(SAMPLE_VIDEOS_DIR, filename);
   if (!resolved.startsWith(SAMPLE_VIDEOS_DIR + path.sep)) return null;
   if (!fs.existsSync(resolved)) return null;
-  const stat = fs.statSync(resolved);
-  if (!stat.isFile() || stat.size > MAX_CV_UPLOAD_BYTES) return null;
-  return resolved;
+  try {
+    const realRoot = fs.realpathSync(SAMPLE_VIDEOS_DIR);
+    const realTarget = fs.realpathSync(resolved);
+    if (!realTarget.startsWith(realRoot + path.sep)) return null;
+    const stat = fs.statSync(realTarget);
+    if (!stat.isFile() || stat.size > MAX_CV_UPLOAD_BYTES) return null;
+    return realTarget;
+  } catch {
+    return null;
+  }
 }
 
 async function forwardMp4ToCvService(
@@ -327,7 +335,32 @@ function escapeCsvCell(val: string | number): string {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '3mb' }));
+
+  async function fetchCvUpstream(
+    url: string,
+    init: RequestInit = {},
+    timeoutMs = 15_000,
+  ): Promise<globalThis.Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function readJsonSafe(
+    upstream: globalThis.Response,
+  ): Promise<unknown> {
+    const text = await upstream.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { error: text || `CV backend returned HTTP ${upstream.status}` };
+    }
+  }
 
   app.get('/api/health', (_req, res) => {
     res.json({
